@@ -222,15 +222,12 @@ def test_manager_squad_and_transfer_constraints() -> None:
 
 
 def test_rag_knowledge_search() -> None:
-    """
-    Verify that `search_fpl_knowledge` indexes and retrieves chunks from
-    `data/knowledge/fpl_rules.md`, `data/all_seasonal_data.csv` (if present),
-    and `players.news`.
-    """
+    """Verify that the knowledge tool returns only indexed rules and strategy Markdown."""
     res = search_fpl_knowledge("free transfers rollover wildcard 50% sell-on profit rule", top_k=3)
     assert_strict_json_serializable(res, "search_fpl_knowledge")
-    assert "results" in res
-    assert isinstance(res["results"], list)
+    assert res["results"]
+    assert all(row["source"].startswith("data/knowledge/") and row["source"].endswith(".md")
+               and row["category"] == "fpl_rules_and_strategy" for row in res["results"])
 
 
 def test_run_readonly_sql_security_and_complex_cte() -> None:

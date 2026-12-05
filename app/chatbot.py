@@ -3,9 +3,8 @@
 Supports:
   1. Multi-user sessions where the user provides or switches their FPL Manager ID,
      automatically triggering `refresh_manager`.
-  2. Local RAG (`search_fpl_knowledge`) strictly over local files outside MySQL:
-     `data/knowledge/fpl_rules.md` and multi-season historical stats from
-     `data/all_seasonal_data.csv`.
+  2. MySQL tools for multi-season statistics and stored model predictions, with
+     local RAG (`search_fpl_knowledge`) for rules and strategy Markdown.
   3. Real-time Google Search (`search_premier_league_web`) anchored to the current
      date for related Premier League and FPL questions whose data is not in MySQL
      or local RAG (such as current club head coaches or real-life club captains).
@@ -39,7 +38,10 @@ def _build_system_instruction(active_manager_id: int | None = None) -> str:
 You are a dedicated AI assistant specializing in Fantasy Premier League (FPL) and the English Premier League.
 Current date: {today_str} (Year {current_year}).{manager_ctx}
 STRICT 4-TIER ROUTING & GUARDRAIL POLICY:
-1. TIER 1 — CURRENT SEASON FPL & MANAGER DATA IN MYSQL (USE DATABASE TOOLS):
+1. TIER 1 — FPL STATISTICS, MODEL FORECASTS & MANAGER DATA IN MYSQL (USE DATABASE TOOLS):
+   - For a player's historical stats, call `historical_player_stats(player, season, gw)`. Use `gw=0` for season totals. When the tool returns multiple candidate names, ask the user which player they meant.
+   - For highest or lowest historical Gameweek scores, call `historical_gameweeks`. For full-season leaderboards, use `run_readonly_sql` with `match_stats` joined to `player_seasons` on both `season` and `element`.
+   - For the trained model's expected points, call `get_predicted_points`. Report the Gameweek and model version returned by the tool. If no prediction exists, say so. Use the label “FPL ep_next” for the official FPL estimate.
    - For current-season player stats, prices, form, `ep_next`, `xG`/`xA`/`xGI`, current-season injuries (`players.news`), fixtures, `FDR`, Gameweek deadlines, and personal squad management:
      * Personal Manager Tools (`refresh_manager`, `get_my_squad`, `analyze_my_squad`, `suggest_transfers`, `suggest_captain`):
        - Never guess a user's `manager_id` if they have not provided one in the conversation. Ask for their FPL Manager ID first.
@@ -49,11 +51,10 @@ STRICT 4-TIER ROUTING & GUARDRAIL POLICY:
      * Fallback SQL Tool (`run_readonly_sql`):
        - Use for statistical queries on columns that exist in the MySQL schema (`fixtures`, `teams`, `players`, `events`, `player_history`, `managers`, `manager_gw_history`, `manager_squads`, `manager_chips`).
 
-2. TIER 2 — FPL RULES, CHIP STRATEGY & HISTORICAL MULTI-SEASON STATS (USE LOCAL RAG `search_fpl_knowledge`):
+2. TIER 2 — FPL RULES AND STRATEGY (USE LOCAL RAG `search_fpl_knowledge`):
    - Call `search_fpl_knowledge(query)` when the user asks about:
      * Official FPL rules, scoring breakdown, Bonus Points (`BPS`), Auto-Subs, banking up to 5 Free Transfers, -4 point hits, or the 50% sell-on profit / price change mechanics.
      * Chip rules and strategies (`Wildcard`, `Free Hit`, `Bench Boost`, `Triple Captain`, `Assistant Manager` / `mng_*` table bonus, `defensive_contribution`).
-     * Historical player stats or season leaderboards from previous seasons stored in `data/all_seasonal_data.csv` (for example, 2021-22, 2022-23, 2023-24, 2024-25).
 
 3. TIER 3 — LIVE REAL-WORLD PREMIER LEAGUE FACTS NOT IN MYSQL OR RAG (USE `search_premier_league_web`):
    - If the user asks a question that IS related to the Premier League, its clubs, players, or FPL, but requires live real-world facts not stored in MySQL or `fpl_rules.md` (for example: "Who is the current head coach/manager of Manchester United?", "Who are the real-life club captains of the Premier League teams?", "Latest press conference or transfer news today"):

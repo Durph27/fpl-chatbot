@@ -6,9 +6,9 @@ Compatible with the table structure in `app/ingest.py`, `app/ingest_manager.py`,
     `fixture_difficulty`, `gameweek_summary`
   - Personal manager tools: `refresh_manager`, `get_my_squad`, `analyze_my_squad`,
     `suggest_transfers`, `suggest_captain`
-  - ChromaDB RAG knowledge tool: `search_fpl_knowledge` (searches official FPL rules,
-    chip rules, scoring rules, and complete multi-season player & Gameweek stats from
-    `data/all_seasonal_data.csv`)
+  - Multi-season results and forecasts: `historical_player_stats`, `historical_gameweeks`,
+    `get_predicted_points`
+  - ChromaDB knowledge tool: `search_fpl_knowledge` (FPL rules and strategy)
   - Fallback SQL tool: `run_readonly_sql`
   - Real-time Google Search tool: `search_premier_league_web` (for live Premier League
     and FPL questions not stored in the MySQL database or local RAG files)
@@ -31,7 +31,7 @@ from google.genai import types
 from sqlalchemy import text
 
 from app.db import engine
-from app.history import historical_gameweeks
+from app.history import get_predicted_points, historical_gameweeks, historical_player_stats
 from app.ingest_manager import sync_manager
 from app.rag import retrieve_fpl_knowledge
 
@@ -1139,7 +1139,7 @@ def suggest_captain(
 
 
 # =====================================================================
-# CHROMADB RAG KNOWLEDGE TOOL (RULES, STRATEGY & FULL HISTORICAL CSV)
+# CHROMADB KNOWLEDGE TOOL (RULES AND STRATEGY)
 # =====================================================================
 
 def search_fpl_knowledge(
@@ -1147,24 +1147,22 @@ def search_fpl_knowledge(
     season: str | None = None,
     top_k: int = 5,
 ) -> dict[str, Any]:
-    """Query the local ChromaDB vector database (`data/chroma_db`) containing official FPL rules (`data/knowledge/fpl_rules.md`) and complete multi-season player & Gameweek stats from `data/all_seasonal_data.csv`.
+    """Search local FPL rules and strategy documents in ChromaDB.
 
     Use this tool when the user asks about:
       1. Official FPL rules, scoring system, Bonus Points (BPS), `defensive_contribution`, or Assistant Manager (`mng_*`) scoring.
       2. Free transfer rollover rules (banking up to 5 Free Transfers), -4 point hits, or how player price rises/falls and the 50% sell-on profit rule work.
       3. Chip rules and strategy (Wildcard, Free Hit, Bench Boost, Triple Captain, Assistant Manager).
-      4. Historical player performance, Gameweek-by-Gameweek (`GW`) points logs, or season leaderboards from past seasons in `data/all_seasonal_data.csv` (for example, '2021-22', '2022-23', '2023-24', '2024-25').
-
     Args:
-        query: Search query describing the FPL rule, strategy concept, or historical player/season to retrieve.
-        season: Optional historical season filter (for example, '2022-23' or '2023-24'). Leave empty for general rules or multi-season search.
+        query: The FPL rule, scoring mechanic, or strategy to look up.
+        season: Optional season context for the rules question.
         top_k: Number of top semantic documents to return from ChromaDB (1-10, default 5).
 
     Returns:
         A dictionary containing the most relevant documents and similarity scores from ChromaDB.
     """
-    return retrieve_fpl_knowledge(query=query, top_k=top_k, season=season,
-                                  category="fpl_rules_and_strategy" if not season else None)
+    search_query = f"FPL season {season.strip()}: {query}" if season and season.strip() else query
+    return retrieve_fpl_knowledge(query=search_query, top_k=top_k)
 
 
 # =====================================================================
@@ -1186,6 +1184,10 @@ def run_readonly_sql(sql_query: str) -> dict[str, Any]:
       - fixtures(id, event, team_h, team_a, team_h_score, team_a_score, team_h_difficulty, team_a_difficulty, kickoff_time, finished, started)
       - events(id, name, deadline_time, finished, is_current, is_next, average_entry_score, highest_score)
       - player_history(element, fixture, opponent_team, total_points, was_home, kickoff_time, round, minutes, goals_scored, assists, clean_sheets, goals_conceded, bps, value, selected)
+      - match_stats(season, element, fixture, gw, kickoff_time, team_name, opponent_name, was_home, position, is_manager, total_points, minutes, goals_scored, assists, clean_sheets, bonus, bps, expected_goals, expected_assists, expected_goal_involvements)
+      - player_seasons(season, element, player_key, display_name, position, team_name, is_manager)
+      - players_master(player_key, fpl_code, display_name)
+      - predictions(season, gw, element, model_version, predicted_points, created_at)
       - managers(manager_id, player_first_name, player_last_name, team_name, region_name, current_gw, overall_points, overall_rank, team_value, bank_balance, free_transfers, available_chips, updated_at)
       - manager_gw_history(manager_id, gw, points, total_points, overall_rank, gw_rank, bank, team_value, event_transfers, event_transfers_cost, points_on_bench)
       - manager_squads(manager_id, gw, player_id, squad_position, multiplier, is_captain, is_vice_captain)
@@ -1193,7 +1195,9 @@ def run_readonly_sql(sql_query: str) -> dict[str, Any]:
 
     IMPORTANT DATABASE SCOPE RULES:
       - The tables above DO NOT store real-life club head coaches/managers, real-life club captains, referee names, or external football news. Do NOT call `run_readonly_sql` for those questions; call `search_premier_league_web` instead.
-      - For official FPL rules, chip mechanics, or historical multi-season stats from `all_seasonal_data.csv`, call `search_fpl_knowledge` instead.
+      - For official rules and chip mechanics, use `search_fpl_knowledge`.
+      - For historical player totals and Gameweek rankings, prefer `historical_player_stats` and `historical_gameweeks`. For a season leaderboard, sum `match_stats.total_points` by season and element, filter out rows where `is_manager` is true, and join `player_seasons` on both season and element for the name.
+      - For model forecasts, use `get_predicted_points`.
       - When querying `fixtures` for a team `t.id`:
         * Clean sheet condition: `(f.team_h = t.id AND f.team_a_score = 0) OR (f.team_a = t.id AND f.team_h_score = 0)`
         * Goals scored by `t.id`: `CASE WHEN f.team_h = t.id THEN f.team_h_score ELSE f.team_a_score END`
@@ -1354,6 +1358,8 @@ def search_premier_league_web(question: str) -> dict[str, Any]:
 
 ALL_TOOLS = [
     historical_gameweeks,
+    historical_player_stats,
+    get_predicted_points,
     get_player_info,
     top_players,
     compare_players,

@@ -1,0 +1,41 @@
+# Dữ liệu dự đoán điểm FPL
+
+MySQL lưu dữ liệu theo mùa. `match_stats` có một dòng cho mỗi `(season, element, fixture)` đã có kết quả. Vòng kép giữ hai trận riêng. Những dòng cầu thủ có 0 phút và nhãn điểm âm được giữ nguyên. Lịch sử đối chiếu danh tính nằm ở `players_master` và `player_seasons`. Dự báo trước vòng nằm ở `deadline_snapshots`, còn `predictions` dành cho kết quả của mô hình sau này.
+
+## Nhập và kiểm tra dữ liệu
+
+Chạy từ thư mục gốc của repo với MySQL đang hoạt động và cấu hình `DB_URL` hiện có.
+
+```powershell
+.\venv\Scripts\python.exe -m app.ml_data.import_csv
+.\venv\Scripts\python.exe -m app.ml_data.sync_current
+.\venv\Scripts\python.exe -m app.ml_data.deadline_snapshots backfill
+.\venv\Scripts\python.exe -m app.ml_data.quality
+```
+
+Sau lần nhập đầu tiên, `python -m app.sync --history` hoặc `python -m app.ingest_history` cập nhật kho ML sau khi nhập lịch sử cầu thủ. `sync_current` chỉ sao chép dữ liệu đã có trong MySQL. Chạy lại sẽ cập nhật điểm đã sửa theo đúng khóa cầu thủ–trận–mùa.
+
+Các mùa 2016–17 đến 2019–20 thiếu vị trí. Tên đội của bốn mùa này được xác minh bằng cách ghép ngày đá và tỉ số rồi kiểm tra lại toàn bộ 1.520 trận. Từ mùa 2020–21, tên đối thủ được suy ra từ hai phía của mỗi trận trong CSV. [Kết quả Premier League trên Football-Data](https://www.football-data.co.uk/englandm.php)
+
+Cầu thủ có mã FPL khi tên, mùa, tổng điểm và tổng phút khớp `player_history_past`. Khi thiếu mã xác nhận, khóa dựa trên tên chuẩn hóa. Tên trùng có bằng chứng mơ hồ dùng khóa theo mùa và ID để tránh ghép nhầm. Chỉ dùng khóa `code:` khi phân tích cầu thủ qua nhiều mùa mà cần danh tính đã xác nhận.
+
+## Đọc dữ liệu cho bước tạo feature
+
+```python
+from app.ml_data.dataset import load_splits
+
+splits = load_splits()
+train, validation, test = (splits[key] for key in ("train", "validation", "test"))
+```
+
+Mặc định train từ 2020–21 đến 2023–24, validation dùng 2024–25 và test từ 2025–26. Dữ liệu gốc giữ các dòng Assistant Manager với `is_manager = TRUE` để đối chiếu CSV. Hàm đọc cho ML chỉ trả về cầu thủ. `total_points` là nhãn cấp trận. `value` dùng đơn vị 0,1 triệu bảng.
+
+Cột `xP` của CSV không được nhập vào kho ML. Khi dự đoán trước deadline GW, chỉ tạo feature từ kết quả có sẵn trước deadline đó, kể cả với trận thứ hai trong vòng kép. Các cột số phút, bonus, BPS, tỉ số, xG và điểm là thống kê của chính trận trên dòng đó.
+
+## Snapshot và chuyển mùa
+
+Tác vụ Windows `FPL Chatbot - Deadline Snapshots` kiểm tra mỗi 10 phút khi tài khoản Windows đăng nhập. Tác vụ xác nhận deadline với API rồi ghi ảnh chụp gần nhất trong giờ cuối trước deadline. Ngoài khung gần deadline đã lưu trong MySQL, tác vụ kiểm tra API mỗi giờ để phát hiện deadline thay đổi. Có thể đăng ký lại tác vụ trên máy khác bằng `app/ml_data/install_deadline_task.ps1`. Tác vụ cần máy đang hoạt động, có MySQL và truy cập được API FPL.
+
+Lệnh `backfill` lấy ảnh chụp hợp lệ gần deadline nhất trong `data/raw` của từng GW. Dùng `captured_at` và `deadline_time` để giới hạn độ cũ của snapshot khi so sánh dự báo. Giá trị `ep_next` luôn thuộc GW được API đánh dấu `is_next` ở thời điểm chụp.
+
+Cuối mùa, chạy `python -m app.sync --history` một lần sau khi FPL đã chốt kết quả và trước khi API chuyển mùa. Khi API công bố mùa mới, chạy `python -m app.ml_data.season_rollover` để xem trước. Thêm `--apply` khi muốn thực hiện. Lệnh kiểm tra độ phủ tất cả trận và tổng điểm, tổng phút của cầu thủ, sau đó lưu mùa cũ và thay dữ liệu cache của mùa mới trong một giao dịch MySQL.

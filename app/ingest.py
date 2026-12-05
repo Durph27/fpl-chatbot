@@ -46,7 +46,7 @@ def save_raw(name: str, obj):
 def build_players(boot: dict) -> pd.DataFrame:
     p = pd.DataFrame(boot["elements"])
     p["position"] = p["element_type"].map(POS)
-    p["price"] = p["now_cost"] / 10                  # API stores price x10
+    p["price"] = p["now_cost"] / 10  # API stores price x10
     p = clean(p)
     p["synced_at"] = pd.Timestamp.now("UTC").tz_localize(None)
     return p
@@ -59,9 +59,15 @@ def flatten_fixture_stats(fx_raw: list) -> pd.DataFrame:
         for s in f.get("stats", []):
             for side in ("h", "a"):
                 for item in s.get(side, []):
-                    rows.append({"fixture_id": f["id"], "identifier": s["identifier"],
-                                 "side": side, "element": item["element"],
-                                 "value": item["value"]})
+                    rows.append(
+                        {
+                            "fixture_id": f["id"],
+                            "identifier": s["identifier"],
+                            "side": side,
+                            "element": item["element"],
+                            "value": item["value"],
+                        }
+                    )
     return pd.DataFrame(rows)
 
 
@@ -74,24 +80,59 @@ def prepare_bootstrap(boot, fx_raw):
     # Table list in parent-to-child order.
     # (name, data, primary key, forced types, indexes, foreign keys, unique)
     specs = [
-        ("element_types", clean(pd.DataFrame(boot.get("element_types", []))),
-         ["id"], {}, [], [], []),
+        (
+            "element_types",
+            clean(pd.DataFrame(boot.get("element_types", []))),
+            ["id"],
+            {},
+            [],
+            [],
+            [],
+        ),
         ("teams", clean(pd.DataFrame(boot["teams"])), ["id"], {}, [], [], []),
         ("events", clean(pd.DataFrame(boot["events"])), ["id"], {}, [], [], []),
         ("phases", clean(pd.DataFrame(boot.get("phases", []))), ["id"], {}, [], [], []),
         ("chips", clean(pd.DataFrame(boot.get("chips", []))), ["id"], {}, [], [], []),
-        ("players", players, ["id"], {}, ["team", "element_type"],
-         [("team", "teams", "id"), ("element_type", "element_types", "id")],
-         ["code"]),
-        ("fixtures", fx, ["id"], {}, ["event", "team_h", "team_a"],
-         [("event", "events", "id"), ("team_h", "teams", "id"),
-          ("team_a", "teams", "id")], []),
-        ("player_snapshots", snap, ["id", "snapshot_date"],
-         {"snapshot_date": "DATE"}, [], [("id", "players", "id")], []),
-        ("fixture_stats", flatten_fixture_stats(fx_raw),
-         ["fixture_id", "identifier", "side", "element"],
-         {"identifier": "VARCHAR(50)", "side": "CHAR(1)"}, ["element"],
-         [("fixture_id", "fixtures", "id"), ("element", "players", "id")], []),
+        (
+            "players",
+            players,
+            ["id"],
+            {},
+            ["team", "element_type"],
+            [("team", "teams", "id"), ("element_type", "element_types", "id")],
+            ["code"],
+        ),
+        (
+            "fixtures",
+            fx,
+            ["id"],
+            {},
+            ["event", "team_h", "team_a"],
+            [
+                ("event", "events", "id"),
+                ("team_h", "teams", "id"),
+                ("team_a", "teams", "id"),
+            ],
+            [],
+        ),
+        (
+            "player_snapshots",
+            snap,
+            ["id", "snapshot_date"],
+            {"snapshot_date": "DATE"},
+            [],
+            [("id", "players", "id")],
+            [],
+        ),
+        (
+            "fixture_stats",
+            flatten_fixture_stats(fx_raw),
+            ["fixture_id", "identifier", "side", "element"],
+            {"identifier": "VARCHAR(50)", "side": "CHAR(1)"},
+            ["element"],
+            [("fixture_id", "fixtures", "id"), ("element", "players", "id")],
+            [],
+        ),
     ]
     specs = [s for s in specs if not s[1].empty]
 

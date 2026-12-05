@@ -11,7 +11,12 @@ from sqlalchemy import inspect, text
 
 from app.dbutil import upsert
 from app.ml_data.schema import (
-    SNAPSHOT_FIELDS, bootstrap_deadline, metadata, season_for_deadline, season_lock, utc_time,
+    SNAPSHOT_FIELDS,
+    bootstrap_deadline,
+    metadata,
+    season_for_deadline,
+    season_lock,
+    utc_time,
 )
 
 WINDOW = timedelta(hours=1)
@@ -27,9 +32,16 @@ def snapshot_frame(boot, captured_at, source, window=None):
     if captured >= deadline or (window is not None and deadline - captured > window):
         return None
     columns = ["id", "code", *SNAPSHOT_FIELDS]
-    rows = pd.DataFrame(boot["elements"]).reindex(columns=columns).rename(
-        columns={"id": "element", "code": "fpl_code"})
-    if rows.empty or rows[["element", "fpl_code"]].isna().any().any() or rows["element"].duplicated().any():
+    rows = (
+        pd.DataFrame(boot["elements"])
+        .reindex(columns=columns)
+        .rename(columns={"id": "element", "code": "fpl_code"})
+    )
+    if (
+        rows.empty
+        or rows[["element", "fpl_code"]].isna().any().any()
+        or rows["element"].duplicated().any()
+    ):
         raise ValueError("Bootstrap is missing valid, unique snapshot player IDs")
     rows["season"] = season_for_deadline(bootstrap_deadline(boot))
     rows["gw"] = event["id"]
@@ -44,21 +56,31 @@ def write_snapshot(conn, rows):
         return 0
     snapshot = rows.iloc[0]
     key = {"season": snapshot["season"], "gw": int(snapshot["gw"])}
-    current = conn.execute(text(
-        "SELECT MAX(captured_at) FROM deadline_snapshots WHERE season = :season AND gw = :gw"
-    ), key).scalar()
+    current = conn.execute(
+        text(
+            "SELECT MAX(captured_at) FROM deadline_snapshots WHERE season = :season AND gw = :gw"
+        ),
+        key,
+    ).scalar()
     if current is not None and current >= snapshot["captured_at"]:
         return 0
 
-    conn.execute(text("""
+    conn.execute(
+        text("""
         INSERT INTO seasons (season, is_current) VALUES (:season, FALSE)
         ON DUPLICATE KEY UPDATE season = season
-    """), {"season": key["season"]})
+    """),
+        {"season": key["season"]},
+    )
     # Replace the entire batch atomically, including players that disappeared from bootstrap.
-    conn.execute(text("DELETE FROM deadline_snapshots WHERE season = :season AND gw = :gw"), key)
+    conn.execute(
+        text("DELETE FROM deadline_snapshots WHERE season = :season AND gw = :gw"), key
+    )
     upsert(rows, "deadline_snapshots", conn)
     lead = snapshot["deadline_time"] - snapshot["captured_at"]
-    print(f"{key['season']} GW{key['gw']}: {len(rows)} {snapshot['source']} snapshots, {lead} before deadline")
+    print(
+        f"{key['season']} GW{key['gw']}: {len(rows)} {snapshot['source']} snapshots, {lead} before deadline"
+    )
     return len(rows)
 
 
@@ -91,10 +113,15 @@ def capture(scheduled=False):
         with engine.connect() as conn:
             if not inspect(conn).has_table("events"):
                 return
-            upcoming = conn.execute(text(
-                "SELECT MIN(deadline_time) FROM events WHERE deadline_time > :now"
-            ), {"now": now}).scalar()
-        near_cached_deadline = upcoming is not None and upcoming - now <= WINDOW + timedelta(minutes=10)
+            upcoming = conn.execute(
+                text(
+                    "SELECT MIN(deadline_time) FROM events WHERE deadline_time > :now"
+                ),
+                {"now": now},
+            ).scalar()
+        near_cached_deadline = (
+            upcoming is not None and upcoming - now <= WINDOW + timedelta(minutes=10)
+        )
         # Check once an hour even when the cached deadline is stale or has passed.
         if not near_cached_deadline and now.minute >= 10:
             return

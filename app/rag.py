@@ -26,15 +26,17 @@ def collect_all_knowledge_chunks() -> list[dict[str, Any]]:
             if not content:
                 continue
             title = content.splitlines()[0].lstrip("#").strip()
-            chunks.append({
-                "id": f"md::{path.name}::{index}",
-                "text": content if content.startswith("#") else f"## {content}",
-                "metadata": {
-                    "source": f"data/knowledge/{path.name}",
-                    "category": RULES_CATEGORY,
-                    "title": title,
-                },
-            })
+            chunks.append(
+                {
+                    "id": f"md::{path.name}::{index}",
+                    "text": content if content.startswith("#") else f"## {content}",
+                    "metadata": {
+                        "source": f"data/knowledge/{path.name}",
+                        "category": RULES_CATEGORY,
+                        "title": title,
+                    },
+                }
+            )
     return chunks
 
 
@@ -53,7 +55,11 @@ def get_chroma_collection(force_rebuild: bool = False) -> chromadb.Collection:
         options = {"name": COLLECTION_NAME, "metadata": {"hnsw:space": "cosine"}}
         collection = client.get_or_create_collection(**options)
         current_sig = _compute_files_signature()
-        saved_sig = CORPUS_HASH_FILE.read_text(encoding="utf-8").strip() if CORPUS_HASH_FILE.exists() else ""
+        saved_sig = (
+            CORPUS_HASH_FILE.read_text(encoding="utf-8").strip()
+            if CORPUS_HASH_FILE.exists()
+            else ""
+        )
         if not force_rebuild and saved_sig == current_sig and collection.count():
             return collection
 
@@ -64,14 +70,16 @@ def get_chroma_collection(force_rebuild: bool = False) -> chromadb.Collection:
             collection = client.get_or_create_collection(**options)
         chunks = collect_all_knowledge_chunks()
         for start in range(0, len(chunks), 200):
-            batch = chunks[start:start + 200]
+            batch = chunks[start : start + 200]
             collection.upsert(
                 ids=[chunk["id"] for chunk in batch],
                 documents=[chunk["text"] for chunk in batch],
                 metadatas=[chunk["metadata"] for chunk in batch],
             )
         CORPUS_HASH_FILE.write_text(current_sig, encoding="utf-8")
-        print(f"  [RAG] Indexed {len(chunks)} Markdown chunks from {KNOWLEDGE_DIR.name}.")
+        print(
+            f"  [RAG] Indexed {len(chunks)} Markdown chunks from {KNOWLEDGE_DIR.name}."
+        )
         return collection
 
 
@@ -82,20 +90,25 @@ def retrieve_fpl_knowledge(query: str, top_k: int = 5) -> dict[str, Any]:
     results = []
     if total_docs:
         response = collection.query(
-            query_texts=[query], n_results=min(max(1, int(top_k)), 10, total_docs),
+            query_texts=[query],
+            n_results=min(max(1, int(top_k)), 10, total_docs),
         )
         for doc_id, content, meta, distance in zip(
-            response["ids"][0], response["documents"][0],
-            response["metadatas"][0], response["distances"][0],
+            response["ids"][0],
+            response["documents"][0],
+            response["metadatas"][0],
+            response["distances"][0],
         ):
-            results.append({
-                "id": doc_id,
-                "title": meta["title"],
-                "category": meta["category"],
-                "source": meta["source"],
-                "similarity_score": round(max(0.0, 1.0 - distance), 4),
-                "content": content,
-            })
+            results.append(
+                {
+                    "id": doc_id,
+                    "title": meta["title"],
+                    "category": meta["category"],
+                    "source": meta["source"],
+                    "similarity_score": round(max(0.0, 1.0 - distance), 4),
+                    "content": content,
+                }
+            )
     return {
         "query": query,
         "vector_db": f"ChromaDB PersistentClient ({CHROMA_DB_DIR.name})",

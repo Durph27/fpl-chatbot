@@ -99,7 +99,9 @@ def test_top_players_complex_filters_and_sorting() -> None:
 def test_get_player_info_fuzzy_unicode_and_fdr_math() -> None:
     with engine.connect() as conn:
         top_p = conn.execute(
-            text("SELECT id, web_name, team FROM players ORDER BY total_points DESC LIMIT 1")
+            text(
+                "SELECT id, web_name, team FROM players ORDER BY total_points DESC LIMIT 1"
+            )
         ).fetchone()
     assert top_p is not None
     p_id, p_name = top_p[0], top_p[1]
@@ -193,7 +195,9 @@ def test_manager_squad_and_transfer_constraints() -> None:
     (same position, within budget, <= 3 players per club).
     """
     with engine.connect() as conn:
-        mgr_row = conn.execute(text("SELECT manager_id FROM managers LIMIT 1")).fetchone()
+        mgr_row = conn.execute(
+            text("SELECT manager_id FROM managers LIMIT 1")
+        ).fetchone()
 
     if not mgr_row:
         return
@@ -218,16 +222,24 @@ def test_manager_squad_and_transfer_constraints() -> None:
     assert_strict_json_serializable(transfers, "suggest_transfers")
     for rec in transfers["recommendations"]:
         assert rec["player_out"]["web_name"] != rec["player_in"]["web_name"]
-        assert float(rec["player_in"]["price"]) <= float(rec["max_budget_for_slot"]) + 1e-6
+        assert (
+            float(rec["player_in"]["price"]) <= float(rec["max_budget_for_slot"]) + 1e-6
+        )
 
 
 def test_rag_knowledge_search() -> None:
     """Verify that the knowledge tool returns only indexed rules and strategy Markdown."""
-    res = search_fpl_knowledge("free transfers rollover wildcard 50% sell-on profit rule", top_k=3)
+    res = search_fpl_knowledge(
+        "free transfers rollover wildcard 50% sell-on profit rule", top_k=3
+    )
     assert_strict_json_serializable(res, "search_fpl_knowledge")
     assert res["results"]
-    assert all(row["source"].startswith("data/knowledge/") and row["source"].endswith(".md")
-               and row["category"] == "fpl_rules_and_strategy" for row in res["results"])
+    assert all(
+        row["source"].startswith("data/knowledge/")
+        and row["source"].endswith(".md")
+        and row["category"] == "fpl_rules_and_strategy"
+        for row in res["results"]
+    )
 
 
 def test_run_readonly_sql_security_and_complex_cte() -> None:
@@ -270,13 +282,34 @@ def test_run_readonly_sql_security_and_complex_cte() -> None:
 
 def run_all_tests() -> None:
     test_functions = [
-        ("1. Deep test `top_players` (Multi-filter, SQL cross-check, SQL injection guard)", test_top_players_complex_filters_and_sorting),
-        ("2. Deep test `get_player_info` (Fuzzy/Unicode search & FDR math)", test_get_player_info_fuzzy_unicode_and_fdr_math),
-        ("3. Deep test `compare_players` (Cross-check & missing player handling)", test_compare_players_consistency_and_partial_missing),
-        ("4. Deep test `fixture_difficulty` & `gameweek_summary` (20-club conservation laws)", test_fixture_difficulty_and_gameweek_conservation_laws),
-        ("5. Deep test `get_my_squad`, `analyze_my_squad`, `suggest_captain`, `suggest_transfers`", test_manager_squad_and_transfer_constraints),
-        ("6. Deep test `search_fpl_knowledge` (Local RAG retrieval & JSON safety)", test_rag_knowledge_search),
-        ("7. Deep test `run_readonly_sql` (7 malicious SQL blocks & CTE Window Function)", test_run_readonly_sql_security_and_complex_cte),
+        (
+            "1. Deep test `top_players` (Multi-filter, SQL cross-check, SQL injection guard)",
+            test_top_players_complex_filters_and_sorting,
+        ),
+        (
+            "2. Deep test `get_player_info` (Fuzzy/Unicode search & FDR math)",
+            test_get_player_info_fuzzy_unicode_and_fdr_math,
+        ),
+        (
+            "3. Deep test `compare_players` (Cross-check & missing player handling)",
+            test_compare_players_consistency_and_partial_missing,
+        ),
+        (
+            "4. Deep test `fixture_difficulty` & `gameweek_summary` (20-club conservation laws)",
+            test_fixture_difficulty_and_gameweek_conservation_laws,
+        ),
+        (
+            "5. Deep test `get_my_squad`, `analyze_my_squad`, `suggest_captain`, `suggest_transfers`",
+            test_manager_squad_and_transfer_constraints,
+        ),
+        (
+            "6. Deep test `search_fpl_knowledge` (Local RAG retrieval & JSON safety)",
+            test_rag_knowledge_search,
+        ),
+        (
+            "7. Deep test `run_readonly_sql` (7 malicious SQL blocks & CTE Window Function)",
+            test_run_readonly_sql_security_and_complex_cte,
+        ),
     ]
 
     print("=" * 72)
@@ -297,7 +330,9 @@ def run_all_tests() -> None:
             failed += 1
 
     print("=" * 72)
-    print(f"SUMMARY: {passed}/{len(test_functions)} complex tests PASSED ({failed} FAILED).")
+    print(
+        f"SUMMARY: {passed}/{len(test_functions)} complex tests PASSED ({failed} FAILED)."
+    )
     print("=" * 72)
 
     if failed > 0:

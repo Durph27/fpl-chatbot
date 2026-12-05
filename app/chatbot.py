@@ -26,6 +26,7 @@ load_dotenv()
 
 MODEL_NAME = os.getenv("MODEL_NAME")
 
+
 def _build_system_instruction(active_manager_id: int | None = None) -> str:
     today_str = datetime.now().strftime("%B %d, %Y")
     current_year = datetime.now().year
@@ -110,7 +111,9 @@ def ask_with_manual_tool_loop(
     )
 
     config = types.GenerateContentConfig(
-        system_instruction=_build_system_instruction(active_manager_id=active_manager_id),
+        system_instruction=_build_system_instruction(
+            active_manager_id=active_manager_id
+        ),
         tools=ALL_TOOLS,
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         temperature=0.0,
@@ -141,9 +144,13 @@ def ask_with_manual_tool_loop(
                 try:
                     tool_result = TOOL_MAP[fn_name](**fn_args)
                 except Exception as exc:  # noqa: BLE001
-                    tool_result = {"error": f"Error running function {fn_name}: {exc!s}"}
+                    tool_result = {
+                        "error": f"Error running function {fn_name}: {exc!s}"
+                    }
             else:
-                tool_result = {"error": f"Function '{fn_name}' does not exist in TOOL_MAP."}
+                tool_result = {
+                    "error": f"Function '{fn_name}' does not exist in TOOL_MAP."
+                }
 
             function_response_parts.append(
                 types.Part.from_function_response(
@@ -200,7 +207,9 @@ def main():
     active_manager_id: int | None = None
 
     try:
-        initial_id_str = input("Enter your FPL Manager ID (or press Enter to skip): ").strip()
+        initial_id_str = input(
+            "Enter your FPL Manager ID (or press Enter to skip): "
+        ).strip()
     except (EOFError, KeyboardInterrupt):
         print("\nGoodbye!")
         return

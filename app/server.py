@@ -108,6 +108,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 # REQUEST / RESPONSE MODELS
 # =====================================================================
 
+
 class SyncManagerRequest(BaseModel):
     manager_input: str
 
@@ -126,6 +127,7 @@ class ChatMessageRequest(BaseModel):
 # =====================================================================
 # ROUTES: FRONTEND ENTRYPOINT
 # =====================================================================
+
 
 @app.get("/")
 def serve_index():
@@ -146,6 +148,7 @@ def serve_favicon():
 # =====================================================================
 # ROUTES: MANAGER SYNC & SQUAD VIEW
 # =====================================================================
+
 
 @app.post("/api/manager/sync")
 def api_sync_manager(req: SyncManagerRequest) -> dict[str, Any]:
@@ -231,9 +234,7 @@ def api_top_players(
 ) -> dict[str, Any]:
     safe_limit = max(1, min(int(limit), 1500))
     safe_min_minutes = max(0, int(min_minutes))
-    order_col = PLAYER_EXPLORER_SORT_MAP.get(
-        sort_by.lower().strip(), "p.total_points"
-    )
+    order_col = PLAYER_EXPLORER_SORT_MAP.get(sort_by.lower().strip(), "p.total_points")
 
     conditions = ["p.minutes >= :min_minutes"]
     params: dict[str, Any] = {
@@ -444,37 +445,39 @@ def api_player_history(player_id: int) -> dict[str, Any]:
                     int(opp_id) if opp_id is not None else -1,
                     (f"T{opp_id}", f"Team {opp_id}"),
                 )
-                matches.append({
-                    "round": item.get("round"),
-                    "fixture": item.get("fixture"),
-                    "opponent_team": opp_id,
-                    "opponent_short": opp_short,
-                    "opponent_name": opp_name,
-                    "was_home": item.get("was_home"),
-                    "kickoff_time": item.get("kickoff_time"),
-                    "team_h_score": item.get("team_h_score"),
-                    "team_a_score": item.get("team_a_score"),
-                    "total_points": item.get("total_points", 0),
-                    "minutes": item.get("minutes", 0),
-                    "goals_scored": item.get("goals_scored", 0),
-                    "assists": item.get("assists", 0),
-                    "clean_sheets": item.get("clean_sheets", 0),
-                    "goals_conceded": item.get("goals_conceded", 0),
-                    "own_goals": item.get("own_goals", 0),
-                    "penalties_saved": item.get("penalties_saved", 0),
-                    "penalties_missed": item.get("penalties_missed", 0),
-                    "yellow_cards": item.get("yellow_cards", 0),
-                    "red_cards": item.get("red_cards", 0),
-                    "saves": item.get("saves", 0),
-                    "bonus": item.get("bonus", 0),
-                    "bps": item.get("bps", 0),
-                    "ict_index": item.get("ict_index", 0),
-                    "xG": item.get("expected_goals", 0),
-                    "xA": item.get("expected_assists", 0),
-                    "xGI": item.get("expected_goal_involvements", 0),
-                    "xGC": item.get("expected_goals_conceded", 0),
-                    "value": item.get("value"),
-                })
+                matches.append(
+                    {
+                        "round": item.get("round"),
+                        "fixture": item.get("fixture"),
+                        "opponent_team": opp_id,
+                        "opponent_short": opp_short,
+                        "opponent_name": opp_name,
+                        "was_home": item.get("was_home"),
+                        "kickoff_time": item.get("kickoff_time"),
+                        "team_h_score": item.get("team_h_score"),
+                        "team_a_score": item.get("team_a_score"),
+                        "total_points": item.get("total_points", 0),
+                        "minutes": item.get("minutes", 0),
+                        "goals_scored": item.get("goals_scored", 0),
+                        "assists": item.get("assists", 0),
+                        "clean_sheets": item.get("clean_sheets", 0),
+                        "goals_conceded": item.get("goals_conceded", 0),
+                        "own_goals": item.get("own_goals", 0),
+                        "penalties_saved": item.get("penalties_saved", 0),
+                        "penalties_missed": item.get("penalties_missed", 0),
+                        "yellow_cards": item.get("yellow_cards", 0),
+                        "red_cards": item.get("red_cards", 0),
+                        "saves": item.get("saves", 0),
+                        "bonus": item.get("bonus", 0),
+                        "bps": item.get("bps", 0),
+                        "ict_index": item.get("ict_index", 0),
+                        "xG": item.get("expected_goals", 0),
+                        "xA": item.get("expected_assists", 0),
+                        "xGI": item.get("expected_goal_involvements", 0),
+                        "xGC": item.get("expected_goals_conceded", 0),
+                        "value": item.get("value"),
+                    }
+                )
         except Exception:  # noqa: BLE001
             matches = []
 
@@ -532,26 +535,28 @@ def api_player_history(player_id: int) -> dict[str, Any]:
     by_gameweek = []
     for gw in sorted(gw_buckets):
         b = gw_buckets[gw]
-        by_gameweek.append({
-            "gw": gw,
-            "opponent": " + ".join(b["opponents_list"]),
-            "matches_count": b["matches_count"],
-            "total_points": b["total_points"],
-            "minutes": b["minutes"],
-            "goals_scored": b["goals_scored"],
-            "assists": b["assists"],
-            "clean_sheets": b["clean_sheets"],
-            "goals_conceded": b["goals_conceded"],
-            "saves": b["saves"],
-            "bonus": b["bonus"],
-            "bps": b["bps"],
-            "yellow_cards": b["yellow_cards"],
-            "red_cards": b["red_cards"],
-            "xG": round(b["xG"], 2),
-            "xA": round(b["xA"], 2),
-            "xGI": round(b["xGI"], 2),
-            "ict_index": round(b["ict_index"], 1),
-        })
+        by_gameweek.append(
+            {
+                "gw": gw,
+                "opponent": " + ".join(b["opponents_list"]),
+                "matches_count": b["matches_count"],
+                "total_points": b["total_points"],
+                "minutes": b["minutes"],
+                "goals_scored": b["goals_scored"],
+                "assists": b["assists"],
+                "clean_sheets": b["clean_sheets"],
+                "goals_conceded": b["goals_conceded"],
+                "saves": b["saves"],
+                "bonus": b["bonus"],
+                "bps": b["bps"],
+                "yellow_cards": b["yellow_cards"],
+                "red_cards": b["red_cards"],
+                "xG": round(b["xG"], 2),
+                "xA": round(b["xA"], 2),
+                "xGI": round(b["xGI"], 2),
+                "ict_index": round(b["ict_index"], 1),
+            }
+        )
 
     return {
         "player": player,
@@ -564,6 +569,7 @@ def api_player_history(player_id: int) -> dict[str, Any]:
 # =====================================================================
 # ROUTES: CHAT SESSIONS & PERSISTENT HISTORY
 # =====================================================================
+
 
 @app.get("/api/sessions")
 def api_list_sessions(manager_id: int | None = None) -> dict[str, Any]:
@@ -623,22 +629,32 @@ def api_create_session(req: CreateSessionRequest) -> dict[str, Any]:
 @app.get("/api/sessions/{session_id}")
 def api_get_session_messages(session_id: str) -> dict[str, Any]:
     with engine.connect() as conn:
-        sess = conn.execute(
-            text("SELECT session_id, title, manager_id FROM chat_sessions WHERE session_id = :sid"),
-            {"sid": session_id},
-        ).mappings().fetchone()
+        sess = (
+            conn.execute(
+                text(
+                    "SELECT session_id, title, manager_id FROM chat_sessions WHERE session_id = :sid"
+                ),
+                {"sid": session_id},
+            )
+            .mappings()
+            .fetchone()
+        )
         if not sess:
             raise HTTPException(status_code=404, detail="Session not found.")
 
-        msg_rows = conn.execute(
-            text("""
+        msg_rows = (
+            conn.execute(
+                text("""
                 SELECT id, role, content, tools_used, created_at
                 FROM chat_messages
                 WHERE session_id = :sid
                 ORDER BY id ASC
             """),
-            {"sid": session_id},
-        ).mappings().all()
+                {"sid": session_id},
+            )
+            .mappings()
+            .all()
+        )
 
     messages = []
     for r in msg_rows:
@@ -648,13 +664,15 @@ def api_get_session_messages(session_id: str) -> dict[str, Any]:
                 tools_list = json.loads(r["tools_used"])
             except Exception:  # noqa: BLE001
                 tools_list = []
-        messages.append({
-            "id": r["id"],
-            "role": r["role"],
-            "content": r["content"],
-            "tools_used": tools_list,
-            "created_at": r["created_at"].isoformat() if r["created_at"] else None,
-        })
+        messages.append(
+            {
+                "id": r["id"],
+                "role": r["role"],
+                "content": r["content"],
+                "tools_used": tools_list,
+                "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+            }
+        )
 
     return {
         "session": dict(sess),
@@ -682,10 +700,16 @@ def api_chat(req: ChatMessageRequest) -> dict[str, Any]:
     short_title = user_msg[:48] + ("..." if len(user_msg) > 48 else "")
 
     with engine.begin() as conn:
-        existing = conn.execute(
-            text("SELECT session_id, title, manager_id FROM chat_sessions WHERE session_id = :sid"),
-            {"sid": session_id},
-        ).mappings().fetchone()
+        existing = (
+            conn.execute(
+                text(
+                    "SELECT session_id, title, manager_id FROM chat_sessions WHERE session_id = :sid"
+                ),
+                {"sid": session_id},
+            )
+            .mappings()
+            .fetchone()
+        )
 
         if not existing:
             conn.execute(
@@ -697,8 +721,12 @@ def api_chat(req: ChatMessageRequest) -> dict[str, Any]:
             )
             active_mid = req.manager_id
         else:
-            active_mid = req.manager_id if req.manager_id is not None else existing["manager_id"]
-            new_title = short_title if existing["title"] == "New Chat" else existing["title"]
+            active_mid = (
+                req.manager_id if req.manager_id is not None else existing["manager_id"]
+            )
+            new_title = (
+                short_title if existing["title"] == "New Chat" else existing["title"]
+            )
             conn.execute(
                 text("""
                     UPDATE chat_sessions
@@ -708,16 +736,20 @@ def api_chat(req: ChatMessageRequest) -> dict[str, Any]:
                 {"sid": session_id, "title": new_title, "mid": active_mid},
             )
 
-        prior_rows = conn.execute(
-            text("""
+        prior_rows = (
+            conn.execute(
+                text("""
                 SELECT role, content
                 FROM chat_messages
                 WHERE session_id = :sid
                 ORDER BY id DESC
                 LIMIT 16
             """),
-            {"sid": session_id},
-        ).mappings().all()
+                {"sid": session_id},
+            )
+            .mappings()
+            .all()
+        )
 
     prior_messages = list(reversed([dict(r) for r in prior_rows]))
 

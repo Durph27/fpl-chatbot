@@ -6,8 +6,14 @@ import unicodedata
 from app.dbutil import upsert
 
 PLAYER_COLUMNS = [
-    "season", "element", "player_key", "display_name", "position", "team_name",
-    "is_manager", "source",
+    "season",
+    "element",
+    "player_key",
+    "display_name",
+    "position",
+    "team_name",
+    "is_manager",
+    "source",
 ]
 
 

@@ -2,18 +2,17 @@
 
 MySQL lưu dữ liệu theo mùa. `match_stats` có một dòng cho mỗi `(season, element, fixture)` đã có kết quả. Vòng kép giữ hai trận riêng. Những dòng cầu thủ có 0 phút và nhãn điểm âm được giữ nguyên. Lịch sử đối chiếu danh tính nằm ở `players_master` và `player_seasons`. Dự báo trước vòng nằm ở `deadline_snapshots`, còn `predictions` dành cho kết quả của mô hình sau này.
 
-## Nhập và kiểm tra dữ liệu
+## Đồng bộ và kiểm tra dữ liệu
 
-Chạy từ thư mục gốc của repo với MySQL đang hoạt động và cấu hình `DB_URL` hiện có.
+Kho lịch sử đã được nhập vào MySQL. Khi cài trên máy mới, khôi phục bản sao lưu MySQL có các bảng lịch sử rồi cấu hình `DB_URL`. Chạy các lệnh sau từ thư mục gốc của repo.
 
 ```powershell
-.\venv\Scripts\python.exe -m app.ml_data.import_csv
 .\venv\Scripts\python.exe -m app.ml_data.sync_current
 .\venv\Scripts\python.exe -m app.ml_data.deadline_snapshots backfill
 .\venv\Scripts\python.exe -m app.ml_data.quality
 ```
 
-Sau lần nhập đầu tiên, `python -m app.sync --history` hoặc `python -m app.ingest_history` cập nhật kho ML sau khi nhập lịch sử cầu thủ. `sync_current` chỉ sao chép dữ liệu đã có trong MySQL. Chạy lại sẽ cập nhật điểm đã sửa theo đúng khóa cầu thủ–trận–mùa.
+`python -m app.sync --history` hoặc `python -m app.ingest_history` cập nhật kho ML sau khi nhập lịch sử cầu thủ. `sync_current` sao chép dữ liệu mùa hiện tại đã có trong MySQL. Chạy lại sẽ cập nhật điểm đã sửa theo đúng khóa cầu thủ–trận–mùa.
 
 Các mùa 2016–17 đến 2019–20 thiếu vị trí. Tên đội của bốn mùa này được xác minh bằng cách ghép ngày đá và tỉ số rồi kiểm tra lại toàn bộ 1.520 trận. Từ mùa 2020–21, tên đối thủ được suy ra từ hai phía của mỗi trận trong CSV. [Kết quả Premier League trên Football-Data](https://www.football-data.co.uk/englandm.php)
 
@@ -28,7 +27,7 @@ splits = load_splits()
 train, validation, test = (splits[key] for key in ("train", "validation", "test"))
 ```
 
-Mặc định train từ 2020–21 đến 2023–24, validation dùng 2024–25 và test từ 2025–26. Dữ liệu gốc giữ các dòng Assistant Manager với `is_manager = TRUE` để đối chiếu CSV. Hàm đọc cho ML chỉ trả về cầu thủ. `total_points` là nhãn cấp trận. `value` dùng đơn vị 0,1 triệu bảng.
+Mặc định train từ 2020–21 đến 2023–24, validation dùng 2024–25 và test từ 2025–26. Kho lịch sử đánh dấu các dòng Assistant Manager bằng `is_manager = TRUE`. Hàm đọc cho ML chỉ trả về cầu thủ. `total_points` là nhãn cấp trận. `value` dùng đơn vị 0,1 triệu bảng.
 
 Cột `xP` của CSV không được nhập vào kho ML. Khi dự đoán trước deadline GW, chỉ tạo feature từ kết quả có sẵn trước deadline đó, kể cả với trận thứ hai trong vòng kép. Các cột số phút, bonus, BPS, tỉ số, xG và điểm là thống kê của chính trận trên dòng đó.
 

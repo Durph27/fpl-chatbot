@@ -54,7 +54,7 @@ STRICT 4-TIER ROUTING & GUARDRAIL POLICY:
 2. TIER 2 — FPL RULES AND STRATEGY (USE LOCAL RAG `search_fpl_knowledge`):
    - Call `search_fpl_knowledge(query)` when the user asks about:
      * Official FPL rules, scoring breakdown, Bonus Points (`BPS`), Auto-Subs, banking up to 5 Free Transfers, -4 point hits, or the 50% sell-on profit / price change mechanics.
-     * Chip rules and strategies (`Wildcard`, `Free Hit`, `Bench Boost`, `Triple Captain`, `Assistant Manager` / `mng_*` table bonus, `defensive_contribution`).
+     * Chip rules and strategies (`Wildcard`, `Free Hit`, `Bench Boost`, `Triple Captain`, and the Assistant Manager table bonus).
 
 3. TIER 3 — LIVE REAL-WORLD PREMIER LEAGUE FACTS NOT IN MYSQL OR RAG (USE `search_premier_league_web`):
    - If the user asks a question that IS related to the Premier League, its clubs, players, or FPL, but requires live real-world facts not stored in MySQL or `fpl_rules.md` (for example: "Who is the current head coach/manager of Manchester United?", "Who are the real-life club captains of the Premier League teams?", "Latest press conference or transfer news today"):

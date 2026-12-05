@@ -1150,7 +1150,7 @@ def search_fpl_knowledge(
     """Search local FPL rules and strategy documents in ChromaDB.
 
     Use this tool when the user asks about:
-      1. Official FPL rules, scoring system, Bonus Points (BPS), `defensive_contribution`, or Assistant Manager (`mng_*`) scoring.
+      1. Official FPL rules, scoring system, Bonus Points (BPS), defensive contribution, or Assistant Manager scoring.
       2. Free transfer rollover rules (banking up to 5 Free Transfers), -4 point hits, or how player price rises/falls and the 50% sell-on profit rule work.
       3. Chip rules and strategy (Wildcard, Free Hit, Bench Boost, Triple Captain, Assistant Manager).
     Args:

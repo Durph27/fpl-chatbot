@@ -8,6 +8,7 @@ from sqlalchemy import text
 from app.db import engine
 from app.dbutil import clean, ensure_table, upsert
 from app.ingest import fetch
+from app.ml_data.schema import assert_bootstrap_season, season_lock
 
 ALL_CHIPS = ("wildcard", "freehit", "bboost", "3xc")
 MANAGER_TABLES = ("manager_squads", "manager_gw_history", "manager_chips", "managers")
@@ -164,7 +165,13 @@ def sync_manager(manager_id: int) -> dict[str, Any]:
     """Fetch one FPL entry and persist it with the shared DataFrame utilities."""
     if manager_id < 1:
         raise ValueError("manager_id must be a positive FPL entry ID")
+    with season_lock() as conn:
+        assert_bootstrap_season(conn, fetch("bootstrap-static/"))
+        conn.commit()
+        return _sync_manager(manager_id)
 
+
+def _sync_manager(manager_id: int) -> dict[str, Any]:
     info = fetch(f"entry/{manager_id}/")
     history_data = fetch(f"entry/{manager_id}/history/")
     gw_history = history_data.get("current", [])

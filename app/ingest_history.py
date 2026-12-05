@@ -6,6 +6,10 @@ from sqlalchemy import text
 from app.db import engine
 from app.dbutil import clean, ensure_table, upsert
 from app.ingest import fetch
+from app.ml_data.schema import (
+    assert_bootstrap_season, bootstrap_deadline, metadata, season_for_deadline, season_lock,
+)
+from app.ml_data.sync_current import write_current
 
 
 def known_ids(table: str, col: str = "id") -> set:
@@ -43,8 +47,7 @@ def write_batch(hist: list, past: list):
                 upsert(df, "player_history_past", conn)
 
 
-def ingest_history(batch_size: int = 50, pause: float = 0.6):
-    ids = sorted(known_ids("players"))
+def fetch_history(ids, batch_size, pause):
     hist, past, failed = [], [], []
     for i, pid in enumerate(ids, 1):
         try:
@@ -57,11 +60,29 @@ def ingest_history(batch_size: int = 50, pause: float = 0.6):
         time.sleep(pause)                
 
         if i % batch_size == 0 or i == len(ids):
-            write_batch(hist, past)       # write in batches so a network drop doesn't lose everything
-            hist.clear()
-            past.clear()
             print(f"Processed {i}/{len(ids)} players")
+    return hist, past, failed
 
+
+def ingest_history(batch_size: int = 50, pause: float = 0.6):
+    with season_lock("history"):
+        boot = fetch("bootstrap-static/")
+        with season_lock() as conn:
+            assert_bootstrap_season(conn, boot)
+            ids = sorted(known_ids("players"))
+        hist, past, failed = fetch_history(ids, batch_size, pause)
+        # Network reads can take minutes. Hold the season lock only while accessing the database.
+        latest = fetch("bootstrap-static/")
+        if season_for_deadline(bootstrap_deadline(boot)) != season_for_deadline(bootstrap_deadline(latest)):
+            raise RuntimeError("FPL changed seasons while downloading player history. Run season rollover.")
+        with season_lock() as conn:
+            assert_bootstrap_season(conn, latest)
+            conn.commit()
+            write_batch(hist, past)
+            metadata.create_all(conn)
+            conn.commit()
+            with conn.begin():
+                write_current(conn)
     if failed:
         print("Failed players (re-run to retry):", failed)
 

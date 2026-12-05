@@ -25,7 +25,7 @@ def main():
           f"{result['squad_count']} squad players")
 
     if args.history:
-        print("[3] Player history")
+        print("[3] Player history + ML archive")
         ingest_history()
 
     print(f"Done in {time.time() - t0:.0f} seconds.")

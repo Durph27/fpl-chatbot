@@ -65,6 +65,20 @@ Lệnh `train` chọn mô hình trên 2024–25 và lưu vào `data/ml-models/te
 
 Lệnh `predict` mặc định lấy GW tiếp theo có deadline chưa qua trong lịch MySQL. Dùng `--gw` để chọn GW khác hoặc `--as-of` với thời điểm ISO 8601 UTC để tái lập mốc dự đoán theo lịch đã lưu. Mỗi dòng trả khóa `(season, fixture)`, GW, bàn kỳ vọng và xác suất sạch lưới của hai đội. Trường `elapsed_fixtures_missing_results` đếm số trận trong lịch mùa hiện tại đã qua giờ đá ít nhất khoảng ba giờ nhưng kho tỷ số chưa có kết quả hợp lệ tại mốc dự đoán.
 
+## Huấn luyện mô hình sự kiện cầu thủ
+
+```powershell
+.\venv\Scripts\python.exe -m app.ml.train_player_events train
+.\venv\Scripts\python.exe -m app.ml.train_player_events evaluate-test
+.\venv\Scripts\python.exe -m app.ml.train_player_events predict --gw 15
+```
+
+Lệnh `train` lưu mô hình đã chọn cho từng sự kiện vào `data/ml-models/player-events.json`. Lệnh `evaluate-test` đọc mô hình đã lưu và xuất kết quả test theo sự kiện và vị trí. Có thể dùng `--model` để chọn tệp mô hình và dùng `--element` hoặc `--fixture` để lọc kết quả dự báo. Khi bỏ `--gw`, lệnh lấy GW sắp tới còn mở từ lịch MySQL.
+
+Các biến đầu vào từ mô hình số phút và mô hình đội được tái tạo với một cấu hình cố định cho từng khối 10 GW, dựa trên các kết quả đã biết trước đầu khối. Khi chạy live, quy trình tương tự dùng kết quả trong kho trước mốc dự báo và danh sách cầu thủ trong bộ nhớ đệm MySQL.
+
+Mỗi dòng dự báo có khóa `(season, element, fixture)`, `gw`, hai xác suất số phút, số bàn, kiến tạo FPL và cứu thua kỳ vọng, xác suất đạt các mốc cứu thua, điểm cứu thua kỳ vọng, `p_defcon` và phân phối bonus 0–3. Các đầu ra sự kiện đã tính xác suất ra sân. Bước ghép xPts áp dụng hệ số điểm theo luật mùa và quy tắc khả dụng đúng một lần.
+
 ## Snapshot và chuyển mùa
 
 Tác vụ Windows `FPL Chatbot - Deadline Snapshots` kiểm tra mỗi 10 phút khi tài khoản Windows đăng nhập. Tác vụ xác nhận deadline với API rồi ghi ảnh chụp gần nhất trong giờ cuối trước deadline. Ngoài khung gần deadline đã lưu trong MySQL, tác vụ kiểm tra API mỗi giờ để phát hiện deadline thay đổi. Có thể đăng ký lại tác vụ trên máy khác bằng `app/ml_data/install_deadline_task.ps1`. Tác vụ cần máy đang hoạt động, có MySQL và truy cập được API FPL.

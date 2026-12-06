@@ -79,6 +79,19 @@ Các biến đầu vào từ mô hình số phút và mô hình đội được 
 
 Mỗi dòng dự báo có khóa `(season, element, fixture)`, `gw`, hai xác suất số phút, số bàn, kiến tạo FPL và cứu thua kỳ vọng, xác suất đạt các mốc cứu thua, điểm cứu thua kỳ vọng, `p_defcon` và phân phối bonus 0–3. Các đầu ra sự kiện đã tính xác suất ra sân. Bước ghép xPts áp dụng hệ số điểm theo luật mùa và quy tắc khả dụng đúng một lần.
 
+## Tính điểm FPL kỳ vọng theo trận và nhiều GW
+
+```powershell
+.\venv\Scripts\python.exe -m app.ml.xpts audit-rules
+.\venv\Scripts\python.exe -m app.ml.xpts diagnose
+.\venv\Scripts\python.exe -m app.ml.xpts predict --horizon 8
+.\venv\Scripts\python.exe -m app.ml.xpts predict --horizon 8 --element 1
+```
+
+Lệnh `predict` chạy từ deadline chưa qua đầu tiên hoặc GW chỉ định qua `--gw`. Chọn `--horizon 1`, `5` hoặc `8`. Kết quả JSON gồm phân rã điểm từng trận, xPts từng GW sau khi áp khả dụng và các tổng 1/5/8 GW trong phạm vi yêu cầu. Cờ `complete_*gw` thể hiện độ phủ lịch của tổng đó. Với vòng chưa xác định lịch, xPts có thể là `null` hoặc chỉ gồm các trận đã lên lịch nếu vòng có một phần lịch.
+
+Lệnh `audit-rules` đối chiếu điểm từng trận từ các nhãn trong MySQL. Lệnh `diagnose` báo sai số xPts theo vị trí và thành phần, kèm tập DefCon tương ứng. Tham số `--as-of` cố định mốc kết quả và snapshot trong cache. Việc tái lập một lần dự báo cũ cần cùng phiên bản lịch, danh sách cầu thủ và dữ liệu nguồn.
+
 ## Snapshot và chuyển mùa
 
 Tác vụ Windows `FPL Chatbot - Deadline Snapshots` kiểm tra mỗi 10 phút khi tài khoản Windows đăng nhập. Tác vụ xác nhận deadline với API rồi ghi ảnh chụp gần nhất trong giờ cuối trước deadline. Ngoài khung gần deadline đã lưu trong MySQL, tác vụ kiểm tra API mỗi giờ để phát hiện deadline thay đổi. Có thể đăng ký lại tác vụ trên máy khác bằng `app/ml_data/install_deadline_task.ps1`. Tác vụ cần máy đang hoạt động, có MySQL và truy cập được API FPL.

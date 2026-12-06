@@ -7,10 +7,14 @@ import pandas as pd
 from app.ml.features import (
     BASE_FEATURE_COLUMNS,
     FEATURE_COLUMNS,
+    SNAPSHOT_COLUMNS,
     TARGET_COLUMNS,
+    adjust_xpts_for_availability,
     build_features,
     load_feature_splits,
+    split_defcon_by_gameweek,
 )
+from app.ml_data.dataset import split_by_season
 
 SEASON = "2025-26"
 CUTOFF = pd.Timestamp("2025-09-13T12:00:00")
@@ -250,3 +254,59 @@ class FeatureTests(TestCase):
     def test_training_rejects_seasons_without_position_coverage(self):
         with self.assertRaisesRegex(ValueError, "2020-21"):
             load_feature_splits(first_season="2019-20")
+
+    def test_fixed_holdout_and_live_seasons_remain_separate(self):
+        rows = pd.DataFrame(
+            {"season": ["2023-24", "2024-25", "2025-26", "2026-27", "2027-28"]}
+        )
+        splits = split_by_season(rows, "2024-25", "2025-26")
+        self.assertEqual(splits["train"]["season"].tolist(), ["2023-24"])
+        self.assertEqual(splits["validation"]["season"].tolist(), ["2024-25"])
+        self.assertEqual(splits["test"]["season"].tolist(), ["2025-26"])
+        self.assertEqual(splits["live"]["season"].tolist(), ["2026-27", "2027-28"])
+
+    def test_defcon_has_its_own_seasons_and_gameweek_cutoff(self):
+        rows = pd.DataFrame(
+            [
+                ("2024-25", 30, 0, "2025-03-30"),
+                (SEASON, 1, 0, "2025-08-15"),
+                (SEASON, 30, 1, "2026-03-20"),
+                (SEASON, 30, 1, "2026-04-02"),
+                (SEASON, 31, 0, "2026-04-01"),
+                (SEASON, 38, 1, "2026-05-20"),
+                (SEASON, 38, None, "2026-05-20"),
+                ("2026-27", 1, 1, "2026-08-15"),
+                ("2026-27", 1, None, "2026-08-15"),
+                ("2027-28", 1, 1, "2027-08-15"),
+            ],
+            columns=["season", "gw", "is_defcon", "kickoff_time"],
+        )
+        rows["kickoff_time"] = pd.to_datetime(rows["kickoff_time"])
+        rows["feature_cutoff"] = rows["kickoff_time"] - pd.Timedelta(hours=2)
+        splits = split_defcon_by_gameweek(rows)
+        self.assertEqual(splits["train"].index.tolist(), [1, 2])
+        self.assertEqual(splits["validation"].index.tolist(), [4, 5])
+        self.assertEqual(splits["test"].index.tolist(), [7])
+
+    def test_snapshots_only_adjust_expected_points_after_prediction(self):
+        self.assertTrue(set(SNAPSHOT_COLUMNS).isdisjoint(FEATURE_COLUMNS))
+        self.assertTrue(set(SNAPSHOT_COLUMNS).isdisjoint(BASE_FEATURE_COLUMNS))
+        context = pd.DataFrame(
+            {
+                "status": pd.array(
+                    ["i", "s", "u", "n", "d", "d", "d", "a", None, "d"], dtype="string"
+                ),
+                "chance_of_playing_next_round": pd.array(
+                    [25, 100, 75, 0, 75, 50, None, None, None, 150], dtype="Int64"
+                ),
+            },
+            index=range(100, 110),
+        )
+        points = pd.Series([6.0] * len(context), index=context.index)
+        points.loc[105] = -2.0
+        adjusted = adjust_xpts_for_availability(points, context)
+        self.assertEqual(
+            adjusted.tolist(), [0.0, 0.0, 0.0, 0.0, 4.5, -1.0, 6.0, 6.0, 6.0, 6.0]
+        )
+        with self.assertRaisesRegex(ValueError, "same index"):
+            adjust_xpts_for_availability(points, context[::-1])

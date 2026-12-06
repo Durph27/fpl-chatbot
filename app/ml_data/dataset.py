@@ -36,10 +36,12 @@ def validate_season_order(first_season, validation_season, test_season):
 
 
 def split_by_season(rows, validation_season, test_season):
+    """Keep the fixed test season separate from the seasons that follow it."""
     return {
         "train": rows[rows.season < validation_season].copy(),
         "validation": rows[
             (rows.season >= validation_season) & (rows.season < test_season)
         ].copy(),
-        "test": rows[rows.season >= test_season].copy(),
+        "test": rows[rows.season == test_season].copy(),
+        "live": rows[rows.season > test_season].copy(),
     }

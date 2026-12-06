@@ -27,7 +27,9 @@ splits = load_splits()
 train, validation, test = (splits[key] for key in ("train", "validation", "test"))
 ```
 
-Mặc định train từ 2020–21 đến 2023–24, validation dùng 2024–25 và test từ 2025–26. Kho lịch sử đánh dấu các dòng Assistant Manager bằng `is_manager = TRUE`. Hàm đọc cho ML chỉ trả về cầu thủ. `total_points` là nhãn cấp trận. `value` dùng đơn vị 0,1 triệu bảng.
+Mặc định train từ 2020–21 đến 2023–24, validation dùng 2024–25, test cố định ở 2025–26 và `live` gồm các mùa sau test. Kho lịch sử đánh dấu các dòng Assistant Manager bằng `is_manager = TRUE`. Hàm đọc cho ML chỉ trả về cầu thủ. `total_points` là nhãn cấp trận. `value` dùng đơn vị 0,1 triệu bảng.
+
+`load_defcon_splits()` dùng nhãn DefCon của GW1–30 mùa 2025–26 để train, GW31–38 để validation và mùa 2026–27 để test. Ba cột snapshot là ngữ cảnh cho `adjust_xpts_for_availability()`, gọi một lần trên dự báo cuối cùng của đúng cầu thủ và GW.
 
 Cột `xP` của CSV không được nhập vào kho ML. Khi dự đoán trước deadline GW, chỉ tạo feature từ kết quả có sẵn trước deadline đó, kể cả với trận thứ hai trong vòng kép. Các cột số phút, bonus, BPS, tỉ số, xG và điểm là thống kê của chính trận trên dòng đó.
 

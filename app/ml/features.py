@@ -67,7 +67,6 @@ FEATURE_COLUMNS = (
     "was_home",
     *PLAYER_COLUMNS,
     *(f"{side}_{stat}" for side in ("team", "opponent") for stat in TEAM_COLUMNS),
-    *SNAPSHOT_COLUMNS,
 )
 BASE_FEATURE_COLUMNS = tuple(
     name
@@ -90,6 +89,7 @@ CONTEXT_COLUMNS = (
     "deadline_source",
     "team_name",
     "opponent_name",
+    *SNAPSHOT_COLUMNS,
 )
 
 
@@ -342,6 +342,29 @@ def build_features(matches, deadlines=None, snapshots=None):
     return _join_snapshots(rows, snapshots)[output_columns]
 
 
+def adjust_xpts_for_availability(
+    xpts: pd.Series, snapshot_context: pd.DataFrame
+) -> pd.Series:
+    """Adjust final xPts once using an eligible snapshot for the same player and GW.
+
+    Match rows by index. A doubtful player with an unknown percentage keeps
+    the original prediction until a valid forecast is available.
+    """
+    if not xpts.index.equals(snapshot_context.index):
+        raise ValueError("xPts and snapshot rows must have the same index and order")
+    status = snapshot_context["status"]
+    chance = pd.to_numeric(
+        snapshot_context["chance_of_playing_next_round"], errors="coerce"
+    )
+    doubtful = status.eq("d") & chance.between(0, 100)
+    factor = (
+        chance.div(100)
+        .where(doubtful, 1.0)
+        .mask(status.isin(("i", "s", "u", "n")), 0.0)
+    )
+    return xpts * factor
+
+
 def load_features(conn, first_season=FIRST_TRAINING_SEASON):
     """Read the archive and construct its deadline-aligned player fixture features."""
     matches = load_matches(conn, first_season)
@@ -391,3 +414,33 @@ def load_feature_splits(
     return split_by_season(
         rows[rows["position"].isin(PLAYER_POSITIONS)], validation_season, test_season
     )
+
+
+def split_defcon_by_gameweek(
+    rows, training_season=FIRST_DEFCON_SEASON, test_season="2026-27"
+):
+    """Use GW1–30 for training and GW31–38 for validation within the first season."""
+    if not FIRST_DEFCON_SEASON <= training_season < test_season:
+        raise ValueError(
+            "DefCon needs an eligible training season and a later test season"
+        )
+    labelled = rows[rows["is_defcon"].notna()]
+    development = labelled[labelled["season"].eq(training_season)]
+    validation = development[development["gw"].between(31, 38)]
+    train = development[development["gw"].between(1, 30)]
+    if not validation.empty:
+        # A rescheduled match from GW1–30 might have finished after GW31 started.
+        cutoff = validation["feature_cutoff"].min()
+        train = train[train["kickoff_time"] + RESULT_DELAY < cutoff]
+    return {
+        "train": train.copy(),
+        "validation": validation.copy(),
+        "test": labelled[labelled["season"].eq(test_season)].copy(),
+    }
+
+
+def load_defcon_splits(training_season=FIRST_DEFCON_SEASON, test_season="2026-27"):
+    """Build and split the labelled player-fixture rows for the DefCon classifier."""
+    with engine.connect() as conn:
+        rows = load_features(conn, training_season)
+    return split_defcon_by_gameweek(rows, training_season, test_season)

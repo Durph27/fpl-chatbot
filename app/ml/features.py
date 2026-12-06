@@ -97,7 +97,7 @@ def _utc(values):
     return pd.to_datetime(values, utc=True).dt.tz_convert(None)
 
 
-def _week_cutoffs(rows, deadlines, snapshots):
+def week_cutoffs(rows, deadlines=None, snapshots=None):
     weeks = rows.groupby(WEEK_KEY, as_index=False)["kickoff_time"].min()
     weeks["feature_cutoff"] = weeks["kickoff_time"] - FALLBACK_LEAD
     weeks["deadline_source"] = "estimated"
@@ -133,12 +133,14 @@ def _week_cutoffs(rows, deadlines, snapshots):
     return weeks.drop(columns="kickoff_time")
 
 
-def _eligible_history(group):
+def _eligible_history(group, has_result=True):
     kickoff = group["kickoff_time"].to_numpy(dtype="datetime64[ns]")
     cutoff = group["feature_cutoff"].to_numpy(dtype="datetime64[ns]")
     gameweek = group["gw"].to_numpy()
-    eligible = (kickoff + RESULT_DELAY < cutoff[:, None]) & (
-        gameweek < gameweek[:, None]
+    eligible = (
+        has_result
+        & (kickoff + RESULT_DELAY < cutoff[:, None])
+        & (gameweek < gameweek[:, None])
     )
     # Rank eligible fixtures from newest to oldest for each target row.
     ranks = eligible[:, ::-1].cumsum(axis=1)[:, ::-1]
@@ -193,9 +195,10 @@ def _player_history(group):
     return pd.DataFrame(result, index=group.index)
 
 
-def _team_history(group):
-    eligible, ranks, kickoff, cutoff = _eligible_history(group)
-    scores = group[list(TEAM_STATS)].to_numpy(dtype=float, na_value=np.nan)
+def team_history(group, stats=TEAM_STATS, *, require_score=False):
+    has_result = group["goals_for"].notna().to_numpy() if require_score else True
+    eligible, ranks, kickoff, cutoff = _eligible_history(group, has_result)
+    scores = group[list(stats)].to_numpy(dtype=float, na_value=np.nan)
     observed = ~np.isnan(scores)
     filled = np.where(observed, scores, 0.0)
     result = {"rest_days": _rest_days(eligible, kickoff, cutoff)}
@@ -203,13 +206,11 @@ def _team_history(group):
         window = (eligible & (ranks <= size)).astype(float)
         means = _divide(window @ filled, window @ observed)
         result[f"prior_matches_{size}"] = window.sum(axis=1).astype(int)
-        result.update(
-            {f"{stat}_{size}": means[:, i] for i, stat in enumerate(TEAM_STATS)}
-        )
+        result.update({f"{stat}_{size}": means[:, i] for i, stat in enumerate(stats)})
     return pd.DataFrame(result, index=group.index)
 
 
-def _group_history(rows, keys, compute):
+def group_history(rows, keys, compute):
     ordered = rows.sort_values(["kickoff_time", "fixture"])
     return pd.concat([compute(group) for _, group in ordered.groupby(keys, sort=False)])
 
@@ -250,7 +251,7 @@ def _join_team_history(rows):
     # and those goals cover the events we can observe as shots on target.
     teams["shots_on_target_proxy"] = teams["goals_scored"] + teams["opponent_saves"]
     history = teams[team_key].join(
-        _group_history(teams, ["season", "team_name"], _team_history)
+        group_history(teams, ["season", "team_name"], team_history)
     )
     for side, team_col in (("team", "team_name"), ("opponent", "opponent_name")):
         context = history.rename(
@@ -328,7 +329,7 @@ def build_features(matches, deadlines=None, snapshots=None):
     rows["kickoff_time"] = _utc(rows["kickoff_time"])
     rows["position"] = rows["position"].replace({"GKP": "GK"})
     rows = rows.merge(
-        _week_cutoffs(rows, deadlines, snapshots), on=WEEK_KEY, validate="many_to_one"
+        week_cutoffs(rows, deadlines, snapshots), on=WEEK_KEY, validate="many_to_one"
     )
     rows["points"] = rows["total_points"]
     rows["xg"] = rows["expected_goals"]
@@ -337,7 +338,7 @@ def build_features(matches, deadlines=None, snapshots=None):
     rows["played_60"] = rows["minutes"] >= 60
     rows["clean_sheet_given_60"] = rows["clean_sheets"].where(rows["played_60"])
     _add_point_targets(rows)
-    history = _group_history(rows, ["season", "element"], _player_history)
+    history = group_history(rows, ["season", "element"], _player_history)
     rows = _join_team_history(rows.join(history))
     return _join_snapshots(rows, snapshots)[output_columns]
 
@@ -365,9 +366,8 @@ def adjust_xpts_for_availability(
     return xpts * factor
 
 
-def load_features(conn, first_season=FIRST_TRAINING_SEASON):
-    """Read the archive and construct its deadline-aligned player fixture features."""
-    matches = load_matches(conn, first_season)
+def load_deadline_inputs(conn, first_season):
+    """Return official Gameweek deadlines and any archived pre-deadline snapshots."""
     snapshots = pd.read_sql(
         text("""
         SELECT season, gw, element, fpl_code, captured_at, deadline_time, status,
@@ -395,7 +395,14 @@ def load_features(conn, first_season=FIRST_TRAINING_SEASON):
             conn,
         ).assign(season=season, deadline_source="events")
         first_deadlines = pd.concat([first_deadlines, events], ignore_index=True)
-    return build_features(matches, first_deadlines, snapshots)
+    return first_deadlines, snapshots
+
+
+def load_features(conn, first_season=FIRST_TRAINING_SEASON):
+    """Read the archive and construct its deadline-aligned player fixture features."""
+    matches = load_matches(conn, first_season)
+    deadlines, snapshots = load_deadline_inputs(conn, first_season)
+    return build_features(matches, deadlines, snapshots)
 
 
 def load_feature_splits(

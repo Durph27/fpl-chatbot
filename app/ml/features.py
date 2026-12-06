@@ -11,22 +11,37 @@ from app.ml_data.schema import MATCH_KEY, database_deadline, season_for_deadline
 WEEK_KEY = ["season", "gw"]
 SNAPSHOT_KEY = [*WEEK_KEY, "element"]
 WINDOWS = (3, 6, 10)
+FIRST_TRAINING_SEASON = "2020-21"
+FIRST_DEFCON_SEASON = "2025-26"
+DEFCON_THRESHOLDS = {"DEF": 10, "MID": 12, "FWD": 12}
+PLAYER_POSITIONS = ("GK", *DEFCON_THRESHOLDS)
+DEFCON_POINTS = 2
 FALLBACK_LEAD = pd.Timedelta(hours=2)
 RESULT_DELAY = np.timedelta64(3, "h")
 EWMA_DECAY = 0.8
 
 PLAYER_STATS = (
     "points",
+    "base_points",
     "minutes",
     "xg",
     "xa",
+    "ict_index",
+    "threat",
+    "creativity",
+    "bps",
+    "goals_scored",
+    "assists",
     "saves",
     "played",
     "played_60",
     "clean_sheet_given_60",
+    "defensive_contribution",
+    "defcon_rate",
 )
-EWMA_STATS = ("points", "minutes", "xg", "xa")
-TEAM_STATS = ("goals_for", "goals_against")
+EWMA_STATS = ("points", "base_points", "minutes", "xg", "xa")
+PER90_STATS = ("xg", "xa", "saves")
+TEAM_STATS = ("goals_for", "goals_against", "shots_on_target_proxy")
 PLAYER_COLUMNS = (
     "player_rest_days",
     *(f"{stat}_ewma" for stat in EWMA_STATS),
@@ -38,8 +53,7 @@ PLAYER_COLUMNS = (
             *PLAYER_STATS,
             "xg_count",
             "xa_count",
-            "xg_per90",
-            "xa_per90",
+            *(f"{stat}_per90" for stat in PER90_STATS),
         )
     ),
 )
@@ -55,7 +69,18 @@ FEATURE_COLUMNS = (
     *(f"{side}_{stat}" for side in ("team", "opponent") for stat in TEAM_COLUMNS),
     *SNAPSHOT_COLUMNS,
 )
-TARGET_COLUMNS = ("total_points", "minutes")
+BASE_FEATURE_COLUMNS = tuple(
+    name
+    for name in FEATURE_COLUMNS
+    if not name.startswith(("points_", "defensive_contribution_", "defcon_rate_"))
+)
+TARGET_COLUMNS = (
+    "total_points",
+    "minutes",
+    "base_points",
+    "defcon_points",
+    "is_defcon",
+)
 CONTEXT_COLUMNS = (
     *MATCH_KEY,
     "gw",
@@ -139,9 +164,13 @@ def _player_history(group):
     eligible, ranks, kickoff, cutoff = _eligible_history(group)
     values = group[list(PLAYER_STATS)].to_numpy(dtype=float, na_value=np.nan)
     observed = ~np.isnan(values)
+    observed[:, PLAYER_STATS.index("saves")] &= (
+        group["position"].eq("GK").fillna(False).to_numpy(dtype=bool)
+    )
     filled = np.where(observed, values, 0.0)
     ewma = np.where(eligible, EWMA_DECAY ** np.maximum(ranks - 1, 0), 0.0)
-    rates = _divide(ewma @ filled[:, :4], ewma @ observed[:, :4])
+    ewma_cols = [PLAYER_STATS.index(stat) for stat in EWMA_STATS]
+    rates = _divide(ewma @ filled[:, ewma_cols], ewma @ observed[:, ewma_cols])
     result = {f"{stat}_ewma": rates[:, i] for i, stat in enumerate(EWMA_STATS)}
     minutes = group["minutes"].to_numpy(dtype=float)
     result["player_rest_days"] = _rest_days(eligible & (minutes > 0), kickoff, cutoff)
@@ -153,9 +182,10 @@ def _player_history(group):
         result.update(
             {f"{stat}_{size}": means[:, i] for i, stat in enumerate(PLAYER_STATS)}
         )
-        for stat in ("xg", "xa"):
+        for stat in PER90_STATS:
             index = PLAYER_STATS.index(stat)
-            result[f"{stat}_count_{size}"] = counts[:, index].astype(int)
+            if stat in ("xg", "xa"):
+                result[f"{stat}_count_{size}"] = counts[:, index].astype(int)
             recorded_minutes = window @ np.where(observed[:, index], minutes, 0.0)
             result[f"{stat}_per90_{size}"] = _divide(
                 90 * totals[:, index], recorded_minutes
@@ -192,6 +222,7 @@ def _join_team_history(rows):
             "gw",
             "kickoff_time",
             "feature_cutoff",
+            "opponent_name",
             "was_home",
             "team_h_score",
             "team_a_score",
@@ -200,6 +231,24 @@ def _join_team_history(rows):
     home = teams["was_home"].astype(bool)
     teams["goals_for"] = teams["team_h_score"].where(home, teams["team_a_score"])
     teams["goals_against"] = teams["team_a_score"].where(home, teams["team_h_score"])
+    events = rows.groupby(team_key, as_index=False)[["goals_scored", "saves"]].sum(
+        min_count=1
+    )
+    opposition = events[["season", "fixture", "team_name", "saves"]].rename(
+        columns={"team_name": "opponent_name", "saves": "opponent_saves"}
+    )
+    teams = teams.merge(
+        events[team_key + ["goals_scored"]], on=team_key, validate="one_to_one"
+    )
+    teams = teams.merge(
+        opposition,
+        on=["season", "fixture", "opponent_name"],
+        how="left",
+        validate="many_to_one",
+    )
+    # Goals by this team's players exclude own goals. The other team's saves
+    # and those goals cover the events we can observe as shots on target.
+    teams["shots_on_target_proxy"] = teams["goals_scored"] + teams["opponent_saves"]
     history = teams[team_key].join(
         _group_history(teams, ["season", "team_name"], _team_history)
     )
@@ -250,6 +299,20 @@ def _join_snapshots(rows, snapshots):
     )
 
 
+def _add_point_targets(rows):
+    threshold = rows["position"].map(DEFCON_THRESHOLDS)
+    contribution = rows["defensive_contribution"]
+    active = rows["season"] >= FIRST_DEFCON_SEASON
+    labelled = active & threshold.notna() & contribution.notna()
+    is_defcon = contribution.ge(threshold).astype("Int8").where(labelled)
+    zero_defcon = ~active | rows["position"].eq("GK").fillna(False)
+    rows["is_defcon"] = is_defcon
+    rows["defcon_points"] = (DEFCON_POINTS * is_defcon).mask(zero_defcon, 0)
+    rows["base_points"] = rows["total_points"] - rows["defcon_points"]
+    rows["defensive_contribution"] = contribution.where(labelled)
+    rows["defcon_rate"] = is_defcon
+
+
 def build_features(matches, deadlines=None, snapshots=None):
     """Build one row per fixture from archived matches and optional deadline data.
 
@@ -273,12 +336,13 @@ def build_features(matches, deadlines=None, snapshots=None):
     rows["played"] = rows["minutes"] > 0
     rows["played_60"] = rows["minutes"] >= 60
     rows["clean_sheet_given_60"] = rows["clean_sheets"].where(rows["played_60"])
+    _add_point_targets(rows)
     history = _group_history(rows, ["season", "element"], _player_history)
     rows = _join_team_history(rows.join(history))
     return _join_snapshots(rows, snapshots)[output_columns]
 
 
-def load_features(conn, first_season="2020-21"):
+def load_features(conn, first_season=FIRST_TRAINING_SEASON):
     """Read the archive and construct its deadline-aligned player fixture features."""
     matches = load_matches(conn, first_season)
     snapshots = pd.read_sql(
@@ -312,10 +376,18 @@ def load_features(conn, first_season="2020-21"):
 
 
 def load_feature_splits(
-    first_season="2020-21", validation_season="2024-25", test_season="2025-26"
+    first_season=FIRST_TRAINING_SEASON,
+    validation_season="2024-25",
+    test_season="2025-26",
 ):
     """Build the table and reuse the archive's chronological split boundaries."""
     validate_season_order(first_season, validation_season, test_season)
+    if first_season < FIRST_TRAINING_SEASON:
+        raise ValueError(
+            f"Training seasons must start at {FIRST_TRAINING_SEASON} or later"
+        )
     with engine.connect() as conn:
         rows = load_features(conn, first_season)
-    return split_by_season(rows, validation_season, test_season)
+    return split_by_season(
+        rows[rows["position"].isin(PLAYER_POSITIONS)], validation_season, test_season
+    )

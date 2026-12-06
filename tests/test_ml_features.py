@@ -4,7 +4,13 @@ from unittest import TestCase
 
 import pandas as pd
 
-from app.ml.features import FEATURE_COLUMNS, TARGET_COLUMNS, build_features
+from app.ml.features import (
+    BASE_FEATURE_COLUMNS,
+    FEATURE_COLUMNS,
+    TARGET_COLUMNS,
+    build_features,
+    load_feature_splits,
+)
 
 SEASON = "2025-26"
 CUTOFF = pd.Timestamp("2025-09-13T12:00:00")
@@ -30,6 +36,13 @@ def _fixture(season, fixture, gw, date, points, minutes, xg, score=(2, 0)):
             "minutes": minutes,
             "expected_goals": xg,
             "expected_assists": xg,
+            "ict_index": 3.5,
+            "threat": 4.0,
+            "creativity": 2.0,
+            "bps": 10,
+            "goals_scored": int(element == 1 and minutes > 0),
+            "assists": int(element == 3 and minutes > 0),
+            "defensive_contribution": 0,
             "saves": 2 if element == 2 else 0,
             "clean_sheets": int(home and score[1] == 0 and minutes >= 60),
         }
@@ -114,6 +127,13 @@ class FeatureTests(TestCase):
             "expected_goals",
             "expected_assists",
             "saves",
+            "ict_index",
+            "threat",
+            "creativity",
+            "bps",
+            "goals_scored",
+            "assists",
+            "defensive_contribution",
             "clean_sheets",
             "team_h_score",
             "team_a_score",
@@ -127,6 +147,9 @@ class FeatureTests(TestCase):
             left[list(FEATURE_COLUMNS)], right[list(FEATURE_COLUMNS)]
         )
         self.assertTrue(set(TARGET_COLUMNS).isdisjoint(FEATURE_COLUMNS))
+        self.assertIn("base_points_6", BASE_FEATURE_COLUMNS)
+        self.assertNotIn("points_6", BASE_FEATURE_COLUMNS)
+        self.assertNotIn("defcon_rate_6", BASE_FEATURE_COLUMNS)
         self.assertTrue(right["total_points"].eq(999).all())
 
     def test_snapshot_must_be_before_cutoff_and_match_player_code(self):
@@ -173,3 +196,57 @@ class FeatureTests(TestCase):
         self.assertEqual(player["xg_3"].iloc[3], 0.0)
         self.assertEqual(player["xg_count_3"].tolist(), [0, 0, 0, 1])
         self.assertTrue(player["xg_per90_3"].isna().all())
+
+    def test_defcon_labels_use_season_and_position_and_preserve_negative_points(self):
+        records = [
+            ("2024-25", "DEF", 10, 6, 0, None),
+            (SEASON, "DEF", 9, -1, 0, 0),
+            (SEASON, "DEF", 10, 0, 2, 1),
+            (SEASON, "MID", 11, 3, 0, 0),
+            (SEASON, "MID", 12, 3, 2, 1),
+            (SEASON, "FWD", 12, 3, 2, 1),
+            (SEASON, "GK", 12, 6, 0, None),
+            (SEASON, "DEF", None, 3, None, None),
+            (SEASON, None, 12, 3, None, None),
+        ]
+        matches = []
+        for fixture, (season, position, count, points, _, _) in enumerate(records, 1):
+            rows = _fixture(season, fixture, fixture, "2025-09-01", points, 90, 0.0)
+            rows[0].update(position=position, defensive_contribution=count)
+            matches.extend(rows)
+        result = build_features(pd.DataFrame(matches))
+        players = result[result["element"].eq(1)].sort_values("fixture")
+        for (_, _, _, points, defcon, flag), (_, row) in zip(
+            records, players.iterrows()
+        ):
+            self.assertEqual(row["total_points"], points)
+            if defcon is None:
+                self.assertTrue(pd.isna(row["base_points"]))
+                self.assertTrue(pd.isna(row["defcon_points"]))
+            else:
+                self.assertEqual(row["defcon_points"], defcon)
+                self.assertEqual(row["base_points"], points - defcon)
+            if flag is None:
+                self.assertTrue(pd.isna(row["is_defcon"]))
+            else:
+                self.assertEqual(row["is_defcon"], flag)
+
+    def test_rolling_goalkeeper_saves_per90_and_opponent_shot_proxy(self):
+        matches = _matches()
+        matches.loc[matches["fixture"].eq(2) & matches["element"].eq(2), "saves"] = 0
+        matches.loc[
+            matches["fixture"].eq(1) & matches["element"].eq(1),
+            "defensive_contribution",
+        ] = 12
+        result = build_features(matches, _deadlines())
+        target = result[result["fixture"].eq(4)].set_index("element")
+        self.assertEqual(target.loc[2, "saves_per90_6"], 2.0)
+        self.assertTrue(pd.isna(target.loc[1, "saves_per90_6"]))
+        self.assertEqual(target.loc[2, "opponent_shots_on_target_proxy_6"], 1.5)
+        self.assertEqual(target.loc[1, "base_points_6"], 0.0)
+        self.assertEqual(target.loc[1, "defcon_rate_6"], 0.5)
+        self.assertEqual(target.loc[1, "bps_6"], 10.0)
+
+    def test_training_rejects_seasons_without_position_coverage(self):
+        with self.assertRaisesRegex(ValueError, "2020-21"):
+            load_feature_splits(first_season="2019-20")

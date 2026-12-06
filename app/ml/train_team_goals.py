@@ -79,7 +79,7 @@ def _fingerprint(rows):
     return hashlib.sha256(hashes.to_numpy().tobytes()).hexdigest()
 
 
-def _fit_poisson(train, rates, clubs, recent_form, alpha):
+def fit_poisson(train, rates, clubs, recent_form, alpha):
     inputs = poisson_inputs(train, rates, clubs, recent_form=recent_form)
     model = PoissonRegressor(alpha=alpha, max_iter=MAX_ITER, tol=1e-8)
     model.fit(inputs, train["goals_for"])
@@ -107,7 +107,7 @@ def train_model(train, validation):
     candidates = [
         *({"method": method} for method in BASELINES),
         *(
-            _fit_poisson(train, rates, clubs, recent_form, alpha)
+            fit_poisson(train, rates, clubs, recent_form, alpha)
             for recent_form, alpha in itertools.product((False, True), L2_STRENGTHS)
         ),
     ]

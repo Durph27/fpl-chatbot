@@ -53,6 +53,18 @@ probabilities = MinutesModel.load().predict(feature_rows)
 
 `feature_rows` có khóa `(season, element, fixture)` và các cột `BASE_FEATURE_COLUMNS` đã tính trước deadline. Kết quả giữ khóa, thứ tự dòng và hai cột `p_play` và `p_60`. Có thể tính điểm ra sân kỳ vọng theo trận bằng `p_play + p_60`. Quy tắc snapshot vẫn áp dụng ở khâu hậu xử lý xPts.
 
+## Huấn luyện mô hình bàn thắng của đội
+
+```powershell
+.\venv\Scripts\python.exe -m app.ml.train_team_goals train
+.\venv\Scripts\python.exe -m app.ml.train_team_goals evaluate-test
+.\venv\Scripts\python.exe -m app.ml.train_team_goals predict
+```
+
+Lệnh `train` chọn mô hình trên 2024–25 và lưu vào `data/ml-models/team-goals.json`. Sau khi chốt lựa chọn, `evaluate-test` chấm mùa 2025–26. Dùng `--model` để chỉ định đường dẫn mô hình cho cả ba lệnh.
+
+Lệnh `predict` mặc định lấy GW tiếp theo có deadline chưa qua trong lịch MySQL. Dùng `--gw` để chọn GW khác hoặc `--as-of` với thời điểm ISO 8601 UTC để tái lập mốc dự đoán theo lịch đã lưu. Mỗi dòng trả khóa `(season, fixture)`, GW, bàn kỳ vọng và xác suất sạch lưới của hai đội. Trường `elapsed_fixtures_missing_results` đếm số trận trong lịch mùa hiện tại đã qua giờ đá ít nhất khoảng ba giờ nhưng kho tỷ số chưa có kết quả hợp lệ tại mốc dự đoán.
+
 ## Snapshot và chuyển mùa
 
 Tác vụ Windows `FPL Chatbot - Deadline Snapshots` kiểm tra mỗi 10 phút khi tài khoản Windows đăng nhập. Tác vụ xác nhận deadline với API rồi ghi ảnh chụp gần nhất trong giờ cuối trước deadline. Ngoài khung gần deadline đã lưu trong MySQL, tác vụ kiểm tra API mỗi giờ để phát hiện deadline thay đổi. Có thể đăng ký lại tác vụ trên máy khác bằng `app/ml_data/install_deadline_task.ps1`. Tác vụ cần máy đang hoạt động, có MySQL và truy cập được API FPL.

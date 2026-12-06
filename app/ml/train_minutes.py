@@ -6,7 +6,6 @@ import itertools
 import json
 import sys
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 import lightgbm as lgb
 import numpy as np
@@ -15,6 +14,7 @@ import sklearn
 from sklearn.isotonic import IsotonicRegression
 from sklearn.metrics import brier_score_loss, log_loss
 
+from app.ml.artifacts import save_model_artifact
 from app.ml.features import BASE_FEATURE_COLUMNS, RESULT_DELAY, load_feature_splits
 from app.ml.minutes import (
     LABEL_COLUMNS,
@@ -309,21 +309,6 @@ def _calibration_bins(labels, probabilities):
     return means.reset_index(drop=True).to_dict(orient="records")
 
 
-def _save_artifact(path, artifact):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(
-        dir=path.parent, mode="w", encoding="utf-8", delete=False
-    ) as file:
-        temporary_path = Path(file.name)
-    try:
-        temporary_path.write_text(
-            json.dumps(artifact, allow_nan=False), encoding="utf-8"
-        )
-        temporary_path.replace(path)
-    finally:
-        temporary_path.unlink(missing_ok=True)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("train", "evaluate-test"))
@@ -338,7 +323,7 @@ def main():
     )
     if model is None:
         artifact = train_model(splits, args.threads)
-        _save_artifact(args.model, artifact)
+        save_model_artifact(args.model, artifact)
         result = {
             key: artifact[key] for key in ("model_version", "first_season", "selection")
         }

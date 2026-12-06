@@ -24,10 +24,18 @@ def load_matches(conn, first_season="2020-21"):
 def load_splits(
     first_season="2020-21", validation_season="2024-25", test_season="2025-26"
 ):
-    if not first_season < validation_season < test_season:
-        raise ValueError("Seasons must be ordered as first < validation < test")
+    validate_season_order(first_season, validation_season, test_season)
     with engine.connect() as conn:
         rows = load_matches(conn, first_season)
+    return split_by_season(rows, validation_season, test_season)
+
+
+def validate_season_order(first_season, validation_season, test_season):
+    if not first_season < validation_season < test_season:
+        raise ValueError("Seasons must be ordered as first < validation < test")
+
+
+def split_by_season(rows, validation_season, test_season):
     return {
         "train": rows[rows.season < validation_season].copy(),
         "validation": rows[

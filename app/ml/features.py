@@ -26,6 +26,7 @@ PLAYER_STATS = (
     "points",
     "base_points",
     "minutes",
+    "starts",
     "xg",
     "xa",
     "ict_index",
@@ -43,9 +44,20 @@ PLAYER_STATS = (
 )
 EWMA_STATS = ("points", "base_points", "minutes", "xg", "xa")
 PER90_STATS = ("xg", "xa", "saves")
-TEAM_STATS = ("goals_for", "goals_against", "shots_on_target_proxy")
+TEAM_STATS = ("goals_for", "goals_against", "shots_on_target_proxy", "xgc")
+PRICE_COLUMNS = ("player_value", "value_vs_position")
+PRIOR_SEASON_COLUMNS = (
+    "prev_season_minutes",
+    "prev_season_base_points_per90",
+    "prev_season_xg_per90",
+    "prev_season_xa_per90",
+    "prev_season_goals_per90",
+    "prev_season_assists_per90",
+)
+LAG1_COLUMNS = ("selected_lag1", "transfers_balance_lag1")
 PLAYER_COLUMNS = (
     "player_rest_days",
+    *LAG1_COLUMNS,
     *(f"{stat}_ewma" for stat in EWMA_STATS),
     *(
         f"{stat}_{size}"
@@ -67,6 +79,8 @@ SNAPSHOT_COLUMNS = ("status", "chance_of_playing_next_round", "snapshot_age_hour
 FEATURE_COLUMNS = (
     "position",
     "was_home",
+    *PRICE_COLUMNS,
+    *PRIOR_SEASON_COLUMNS,
     *PLAYER_COLUMNS,
     *(f"{side}_{stat}" for side in ("team", "opponent") for stat in TEAM_COLUMNS),
 )
@@ -180,6 +194,18 @@ def _player_history(group):
     result = {f"{stat}_ewma": rates[:, i] for i, stat in enumerate(EWMA_STATS)}
     minutes = group["minutes"].to_numpy(dtype=float)
     result["player_rest_days"] = _rest_days(eligible & (minutes > 0), kickoff, cutoff)
+    last = np.where(eligible, np.arange(len(kickoff)), -1).max(axis=1)
+    for col, out_name in (
+        ("selected", "selected_lag1"),
+        ("transfers_balance", "transfers_balance_lag1"),
+    ):
+        if col in group.columns:
+            col_vals = pd.to_numeric(group[col], errors="coerce").to_numpy(dtype=float)
+            result[out_name] = np.where(
+                last >= 0, col_vals[np.maximum(last, 0)], np.nan
+            )
+        else:
+            result[out_name] = np.nan
     for size in WINDOWS:
         window = (eligible & (ranks <= size)).astype(float)
         totals, counts = window @ filled, window @ observed
@@ -239,12 +265,23 @@ def _join_team_history(rows):
     events = rows.groupby(team_key, as_index=False)[["goals_scored", "saves"]].sum(
         min_count=1
     )
+    if "expected_goals_conceded" in rows.columns:
+        xgc_series = pd.to_numeric(rows["expected_goals_conceded"], errors="coerce")
+    else:
+        xgc_series = pd.Series(np.nan, index=rows.index, dtype=float)
+    xgc_by_team = (
+        rows[team_key]
+        .assign(xgc=xgc_series)
+        .groupby(team_key, as_index=False)["xgc"]
+        .max()
+    )
     opposition = events[["season", "fixture", "team_name", "saves"]].rename(
         columns={"team_name": "opponent_name", "saves": "opponent_saves"}
     )
     teams = teams.merge(
         events[team_key + ["goals_scored"]], on=team_key, validate="one_to_one"
     )
+    teams = teams.merge(xgc_by_team, on=team_key, how="left", validate="one_to_one")
     teams = teams.merge(
         opposition,
         on=["season", "fixture", "opponent_name"],
@@ -320,6 +357,58 @@ def _add_point_targets(rows):
     rows["defcon_rate"] = is_defcon
 
 
+def _cross_season_priors(rows):
+    """Aggregate completed stats from strictly earlier seasons per player_key."""
+    completed = rows.loc[rows["minutes"].notna()].copy()
+    targets = rows[["player_key", "season"]].drop_duplicates()
+    if completed.empty:
+        return targets.assign(**dict.fromkeys(PRIOR_SEASON_COLUMNS, np.nan))
+    completed["_min"] = pd.to_numeric(completed["minutes"], errors="coerce").fillna(0.0)
+    completed["_bp"] = pd.to_numeric(completed["base_points"], errors="coerce")
+    completed["_g"] = pd.to_numeric(completed["goals_scored"], errors="coerce")
+    completed["_a"] = pd.to_numeric(completed["assists"], errors="coerce")
+    completed["_xg"] = pd.to_numeric(completed["xg"], errors="coerce")
+    completed["_xa"] = pd.to_numeric(completed["xa"], errors="coerce")
+    completed["_xg_min"] = np.where(completed["_xg"].notna(), completed["_min"], 0.0)
+    completed["_xa_min"] = np.where(completed["_xa"].notna(), completed["_min"], 0.0)
+    sum_cols = ["_min", "_bp", "_g", "_a", "_xg", "_xa", "_xg_min", "_xa_min"]
+    summary = (
+        completed.groupby(["player_key", "season"], as_index=False)[sum_cols]
+        .sum(min_count=1)
+        .rename(columns={"season": "prev_season"})
+    )
+    joined = targets.merge(summary, on="player_key", how="left")
+    joined = joined.loc[joined["prev_season"].lt(joined["season"])].sort_values(
+        "prev_season"
+    )
+    latest = joined.drop_duplicates(["player_key", "season"], keep="last")
+    mins = latest["_min"]
+    latest = latest.assign(
+        prev_season_minutes=mins,
+        prev_season_base_points_per90=np.where(
+            mins >= 90, 90.0 * latest["_bp"] / mins, np.nan
+        ),
+        prev_season_xg_per90=np.where(
+            latest["_xg_min"] >= 90, 90.0 * latest["_xg"] / latest["_xg_min"], np.nan
+        ),
+        prev_season_xa_per90=np.where(
+            latest["_xa_min"] >= 90, 90.0 * latest["_xa"] / latest["_xa_min"], np.nan
+        ),
+        prev_season_goals_per90=np.where(
+            mins >= 90, 90.0 * latest["_g"] / mins, np.nan
+        ),
+        prev_season_assists_per90=np.where(
+            mins >= 90, 90.0 * latest["_a"] / mins, np.nan
+        ),
+    )
+    return targets.merge(
+        latest[["player_key", "season", *PRIOR_SEASON_COLUMNS]],
+        on=["player_key", "season"],
+        how="left",
+        validate="one_to_one",
+    )
+
+
 def build_features(matches, deadlines=None, snapshots=None, *, as_of=None):
     """Build one row per fixture from archived matches and optional deadline data.
 
@@ -334,6 +423,18 @@ def build_features(matches, deadlines=None, snapshots=None, *, as_of=None):
         raise ValueError("Expected one row per season, element and fixture")
     rows["kickoff_time"] = _utc(rows["kickoff_time"])
     rows["position"] = rows["position"].replace({"GKP": "GK"})
+    if "value" in rows.columns:
+        rows["player_value"] = pd.to_numeric(rows["value"], errors="coerce") / 10.0
+    else:
+        rows["player_value"] = np.nan
+    pos_median = rows.groupby(["season", "gw", "position"], dropna=False)[
+        "player_value"
+    ].transform("median")
+    rows["value_vs_position"] = rows["player_value"] - pos_median
+    if "starts" in rows.columns:
+        rows["starts"] = pd.to_numeric(rows["starts"], errors="coerce")
+    else:
+        rows["starts"] = np.nan
     cutoffs = week_cutoffs(rows, deadlines, snapshots)
     if as_of is not None:
         cutoffs["feature_cutoff"] = cutoffs["feature_cutoff"].clip(upper=as_of)
@@ -345,6 +446,8 @@ def build_features(matches, deadlines=None, snapshots=None, *, as_of=None):
     rows["played_60"] = rows["minutes"] >= 60
     rows["clean_sheet_given_60"] = rows["clean_sheets"].where(rows["played_60"])
     _add_point_targets(rows)
+    priors = _cross_season_priors(rows)
+    rows = rows.merge(priors, on=["player_key", "season"], how="left", validate="many_to_one")
     history = group_history(rows, ["season", "element"], _player_history)
     rows = _join_team_history(rows.join(history))
     return _join_snapshots(rows, snapshots)[output_columns]

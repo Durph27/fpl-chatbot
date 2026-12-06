@@ -110,7 +110,7 @@ def live_forecast(conn, model, as_of, horizon, gw=None, element=None):
         )
         players = scheduled_event_rows(
             roster,
-            history_matches.loc[history_matches["season"].eq(season)],
+            history_matches,
             target_teams,
             deadlines,
             snapshots,

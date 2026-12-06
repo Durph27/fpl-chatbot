@@ -83,8 +83,8 @@ def live_event_rows(conn, as_of, gw):
     teams, coverage = upcoming_team_features(conn, as_of, gw)
     season = teams["season"].iat[0]
     roster = current_roster(conn, season)
-    history = load_matches(conn, season)
-    deadlines, snapshots = load_deadline_inputs(conn, season)
+    history = load_matches(conn, FIRST_TRAINING_SEASON)
+    deadlines, snapshots = load_deadline_inputs(conn, FIRST_TRAINING_SEASON)
     return (
         scheduled_event_rows(roster, history, teams, deadlines, snapshots, as_of),
         teams,
@@ -95,11 +95,12 @@ def live_event_rows(conn, as_of, gw):
 def scheduled_event_rows(
     roster, history, teams, deadlines, snapshots, as_of, *, include_rare=False
 ):
-    roster = roster.loc[
-        ~roster["is_manager"],
-        ["season", "element", "player_key", "position", "team_name", "is_manager"],
-    ].copy()
+    roster_cols = ["season", "element", "player_key", "position", "team_name", "is_manager"]
+    if "now_cost" in roster.columns:
+        roster_cols = [*roster_cols, "now_cost"]
+    roster = roster.loc[~roster["is_manager"], roster_cols].copy()
     roster["team_name"] = roster["team_name"].replace(TEAM_ALIASES)
+    season = teams["season"].iat[0]
     keys = [
         "season",
         "fixture",
@@ -114,7 +115,11 @@ def scheduled_event_rows(
     )
     if targets[keys].drop_duplicates().shape[0] != len(teams):
         raise ValueError("Current roster is missing at least one scheduled team")
-    history = history.loc[~history["fixture"].isin(targets["fixture"])].copy()
+    if "now_cost" in targets.columns:
+        targets["value"] = targets["now_cost"]
+    history = history.loc[
+        ~(history["season"].eq(season) & history["fixture"].isin(targets["fixture"]))
+    ].copy()
     for column in ("team_name", "opponent_name"):
         history[column] = history[column].replace(TEAM_ALIASES)
     new_rows = targets.reindex(columns=[*MATCH_COLUMNS, "player_key"])
@@ -122,4 +127,6 @@ def scheduled_event_rows(
     features = build_event_rows(
         matches, deadlines, snapshots, as_of=as_of, include_rare=include_rare
     )
-    return features.loc[features["fixture"].isin(targets["fixture"])]
+    return features.loc[
+        features["season"].eq(season) & features["fixture"].isin(targets["fixture"])
+    ]

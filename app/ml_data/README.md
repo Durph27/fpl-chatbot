@@ -33,6 +33,26 @@ Mặc định train từ 2020–21 đến 2023–24, validation dùng 2024–25,
 
 Cột `xP` của CSV không được nhập vào kho ML. Khi dự đoán trước deadline GW, chỉ tạo feature từ kết quả có sẵn trước deadline đó, kể cả với trận thứ hai trong vòng kép. Các cột số phút, bonus, BPS, tỉ số, xG và điểm là thống kê của chính trận trên dòng đó.
 
+## Huấn luyện mô hình ra sân
+
+Chạy từ thư mục gốc của repo với môi trường Python đã cấu hình `DB_URL`.
+
+```powershell
+.\venv\Scripts\python.exe -m pip install -r app/ml/requirements.txt
+.\venv\Scripts\python.exe -m app.ml.train_minutes train
+.\venv\Scripts\python.exe -m app.ml.train_minutes evaluate-test
+```
+
+Lệnh `train` so sánh các phương án trên validation 2024–25 và ghi mô hình vào `data/ml-models/minutes.json`. Có thể dùng `--model` để lưu phiên bản ở đường dẫn khác. Chạy `evaluate-test` sau khi đã cố định lựa chọn. Lệnh đọc mô hình đã lưu, đánh giá trên 2025–26 và in chỉ số dưới dạng JSON.
+
+```python
+from app.ml.minutes_model import MinutesModel
+
+probabilities = MinutesModel.load().predict(feature_rows)
+```
+
+`feature_rows` có khóa `(season, element, fixture)` và các cột `BASE_FEATURE_COLUMNS` đã tính trước deadline. Kết quả giữ khóa, thứ tự dòng và hai cột `p_play` và `p_60`. Có thể tính điểm ra sân kỳ vọng theo trận bằng `p_play + p_60`. Quy tắc snapshot vẫn áp dụng ở khâu hậu xử lý xPts.
+
 ## Snapshot và chuyển mùa
 
 Tác vụ Windows `FPL Chatbot - Deadline Snapshots` kiểm tra mỗi 10 phút khi tài khoản Windows đăng nhập. Tác vụ xác nhận deadline với API rồi ghi ảnh chụp gần nhất trong giờ cuối trước deadline. Ngoài khung gần deadline đã lưu trong MySQL, tác vụ kiểm tra API mỗi giờ để phát hiện deadline thay đổi. Có thể đăng ký lại tác vụ trên máy khác bằng `app/ml_data/install_deadline_task.ps1`. Tác vụ cần máy đang hoạt động, có MySQL và truy cập được API FPL.

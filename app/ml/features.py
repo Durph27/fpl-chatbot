@@ -1,5 +1,7 @@
 """Build a player-fixture feature table as of each Gameweek deadline."""
 
+from functools import partial
+
 import numpy as np
 import pandas as pd
 from sqlalchemy import text
@@ -133,7 +135,7 @@ def week_cutoffs(rows, deadlines=None, snapshots=None):
     return weeks.drop(columns="kickoff_time")
 
 
-def _eligible_history(group, has_result=True):
+def eligible_history(group, has_result=True):
     kickoff = group["kickoff_time"].to_numpy(dtype="datetime64[ns]")
     cutoff = group["feature_cutoff"].to_numpy(dtype="datetime64[ns]")
     gameweek = group["gw"].to_numpy()
@@ -163,7 +165,9 @@ def _rest_days(eligible, kickoff, cutoff):
 
 
 def _player_history(group):
-    eligible, ranks, kickoff, cutoff = _eligible_history(group)
+    eligible, ranks, kickoff, cutoff = eligible_history(
+        group, group["minutes"].notna().to_numpy()
+    )
     values = group[list(PLAYER_STATS)].to_numpy(dtype=float, na_value=np.nan)
     observed = ~np.isnan(values)
     observed[:, PLAYER_STATS.index("saves")] &= (
@@ -197,7 +201,7 @@ def _player_history(group):
 
 def team_history(group, stats=TEAM_STATS, *, require_score=False):
     has_result = group["goals_for"].notna().to_numpy() if require_score else True
-    eligible, ranks, kickoff, cutoff = _eligible_history(group, has_result)
+    eligible, ranks, kickoff, cutoff = eligible_history(group, has_result)
     scores = group[list(stats)].to_numpy(dtype=float, na_value=np.nan)
     observed = ~np.isnan(scores)
     filled = np.where(observed, scores, 0.0)
@@ -251,7 +255,9 @@ def _join_team_history(rows):
     # and those goals cover the events we can observe as shots on target.
     teams["shots_on_target_proxy"] = teams["goals_scored"] + teams["opponent_saves"]
     history = teams[team_key].join(
-        group_history(teams, ["season", "team_name"], team_history)
+        group_history(
+            teams, ["season", "team_name"], partial(team_history, require_score=True)
+        )
     )
     for side, team_col in (("team", "team_name"), ("opponent", "opponent_name")):
         context = history.rename(
@@ -314,7 +320,7 @@ def _add_point_targets(rows):
     rows["defcon_rate"] = is_defcon
 
 
-def build_features(matches, deadlines=None, snapshots=None):
+def build_features(matches, deadlines=None, snapshots=None, *, as_of=None):
     """Build one row per fixture from archived matches and optional deadline data.
 
     Deadlines use season, gw, deadline_time, and deadline_source. Use
@@ -328,9 +334,10 @@ def build_features(matches, deadlines=None, snapshots=None):
         raise ValueError("Expected one row per season, element and fixture")
     rows["kickoff_time"] = _utc(rows["kickoff_time"])
     rows["position"] = rows["position"].replace({"GKP": "GK"})
-    rows = rows.merge(
-        week_cutoffs(rows, deadlines, snapshots), on=WEEK_KEY, validate="many_to_one"
-    )
+    cutoffs = week_cutoffs(rows, deadlines, snapshots)
+    if as_of is not None:
+        cutoffs["feature_cutoff"] = cutoffs["feature_cutoff"].clip(upper=as_of)
+    rows = rows.merge(cutoffs, on=WEEK_KEY, validate="many_to_one")
     rows["points"] = rows["total_points"]
     rows["xg"] = rows["expected_goals"]
     rows["xa"] = rows["expected_assists"]

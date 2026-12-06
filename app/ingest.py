@@ -7,8 +7,9 @@ from datetime import UTC, datetime
 import pandas as pd
 import requests
 
-from app.db import engine
 from app.dbutil import clean, ensure_table, upsert
+from app.ml_data.deadline_snapshots import WINDOW, snapshot_frame, write_snapshot
+from app.ml_data.schema import assert_bootstrap_season, metadata, season_lock
 
 BASE = "https://fantasy.premierleague.com/api"
 SESSION = requests.Session()
@@ -45,7 +46,7 @@ def save_raw(name: str, obj):
 def build_players(boot: dict) -> pd.DataFrame:
     p = pd.DataFrame(boot["elements"])
     p["position"] = p["element_type"].map(POS)
-    p["price"] = p["now_cost"] / 10                  # API stores price x10
+    p["price"] = p["now_cost"] / 10  # API stores price x10
     p = clean(p)
     p["synced_at"] = pd.Timestamp.now("UTC").tz_localize(None)
     return p
@@ -58,58 +59,112 @@ def flatten_fixture_stats(fx_raw: list) -> pd.DataFrame:
         for s in f.get("stats", []):
             for side in ("h", "a"):
                 for item in s.get(side, []):
-                    rows.append({"fixture_id": f["id"], "identifier": s["identifier"],
-                                 "side": side, "element": item["element"],
-                                 "value": item["value"]})
+                    rows.append(
+                        {
+                            "fixture_id": f["id"],
+                            "identifier": s["identifier"],
+                            "side": side,
+                            "element": item["element"],
+                            "value": item["value"],
+                        }
+                    )
     return pd.DataFrame(rows)
 
 
-def sync_bootstrap():
-    # 1) Call API first, don't touch DB yet
-    boot = fetch("bootstrap-static/")
-    fx_raw = fetch("fixtures/")
-    save_raw("bootstrap", boot)
-    save_raw("fixtures", fx_raw)
-
-    # 2) Build DataFrames
+def prepare_bootstrap(boot, fx_raw):
     players = build_players(boot)
     snap = players.copy()
     snap["snapshot_date"] = datetime.now(UTC).date()
     fx = clean(pd.DataFrame(fx_raw).drop(columns=["stats"], errors="ignore"))
 
-    # 3) Table list IN PARENT -> CHILD ORDER
+    # Table list in parent-to-child order.
     # (name, data, primary key, forced types, indexes, foreign keys, unique)
     specs = [
-        ("element_types", clean(pd.DataFrame(boot.get("element_types", []))),
-         ["id"], {}, [], [], []),
+        (
+            "element_types",
+            clean(pd.DataFrame(boot.get("element_types", []))),
+            ["id"],
+            {},
+            [],
+            [],
+            [],
+        ),
         ("teams", clean(pd.DataFrame(boot["teams"])), ["id"], {}, [], [], []),
         ("events", clean(pd.DataFrame(boot["events"])), ["id"], {}, [], [], []),
         ("phases", clean(pd.DataFrame(boot.get("phases", []))), ["id"], {}, [], [], []),
         ("chips", clean(pd.DataFrame(boot.get("chips", []))), ["id"], {}, [], [], []),
-        ("players", players, ["id"], {}, ["team", "element_type"],
-         [("team", "teams", "id"), ("element_type", "element_types", "id")],
-         ["code"]),
-        ("fixtures", fx, ["id"], {}, ["event", "team_h", "team_a"],
-         [("event", "events", "id"), ("team_h", "teams", "id"),
-          ("team_a", "teams", "id")], []),
-        ("player_snapshots", snap, ["id", "snapshot_date"],
-         {"snapshot_date": "DATE"}, [], [("id", "players", "id")], []),
-        ("fixture_stats", flatten_fixture_stats(fx_raw),
-         ["fixture_id", "identifier", "side", "element"],
-         {"identifier": "VARCHAR(50)", "side": "CHAR(1)"}, ["element"],
-         [("fixture_id", "fixtures", "id"), ("element", "players", "id")], []),
+        (
+            "players",
+            players,
+            ["id"],
+            {},
+            ["team", "element_type"],
+            [("team", "teams", "id"), ("element_type", "element_types", "id")],
+            ["code"],
+        ),
+        (
+            "fixtures",
+            fx,
+            ["id"],
+            {},
+            ["event", "team_h", "team_a"],
+            [
+                ("event", "events", "id"),
+                ("team_h", "teams", "id"),
+                ("team_a", "teams", "id"),
+            ],
+            [],
+        ),
+        (
+            "player_snapshots",
+            snap,
+            ["id", "snapshot_date"],
+            {"snapshot_date": "DATE"},
+            [],
+            [("id", "players", "id")],
+            [],
+        ),
+        (
+            "fixture_stats",
+            flatten_fixture_stats(fx_raw),
+            ["fixture_id", "identifier", "side", "element"],
+            {"identifier": "VARCHAR(50)", "side": "CHAR(1)"},
+            ["element"],
+            [("fixture_id", "fixtures", "id"), ("element", "players", "id")],
+            [],
+        ),
     ]
     specs = [s for s in specs if not s[1].empty]
 
-    # 4) Create tables / add new columns (DDL auto-commits, cannot rollback)
+    # Create tables / add new columns before the data transaction.
     for name, df, pk, types, idx, fks, uq in specs:
         ensure_table(name, df, pk, types, idx, fks, uq)
+    return specs
 
-    # 5) Write data in ONE transaction: error midway -> rollback
-    with engine.begin() as conn:
-        for name, df, *_ in specs:
-            upsert(df, name, conn)
-            print(f"  {name}: {len(df)} rows")
+
+def write_bootstrap(conn, specs):
+    for name, df, *_ in specs:
+        upsert(df, name, conn)
+        print(f"  {name}: {len(df)} rows")
+
+
+def sync_bootstrap():
+    boot = fetch("bootstrap-static/")
+    captured_at = datetime.now(UTC)
+    fx_raw = fetch("fixtures/")
+    save_raw("bootstrap", boot)
+    save_raw("fixtures", fx_raw)
+    snapshot = snapshot_frame(boot, captured_at, "api", window=WINDOW)
+    with season_lock() as conn:
+        assert_bootstrap_season(conn, boot)
+        conn.commit()
+        specs = prepare_bootstrap(boot, fx_raw)
+        if snapshot is not None:
+            metadata.create_all(conn)
+            conn.commit()
+        with conn.begin():
+            write_bootstrap(conn, specs)
+            write_snapshot(conn, snapshot)
     print("Bootstrap + fixtures sync complete.")
 
 

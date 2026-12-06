@@ -13,4 +13,4 @@ sql = text("""
 
 df = pd.read_sql(sql, engine, params={"pos": "FWD", "n": 5})
 print(df)
-print(df.to_dict(orient="records"))  
+print(df.to_dict(orient="records"))

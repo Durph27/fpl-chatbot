@@ -47,7 +47,7 @@
   - Based on Opta statistics (`bps`), the top 3 performing players in each match receive **3, 2, and 1 Bonus Points** (`bonus`).
   - Tie-breaker rules: If two players tie for 1st place in BPS, both get 3 points and the next player gets 1 point (3, 3, 1). If two players tie for 2nd place, the top player gets 3 and both tied players get 2 (3, 2, 2). If two players tie for 3rd place, both get 1 point (3, 2, 1, 1).
 - **Defensive Contribution (`defensive_contribution`) & New Metrics**:
-  - In newer FPL seasons and datasets (`all_seasonal_data.csv`), defensive actions such as clearances, blocks, interceptions (`clearances_blocks_interceptions`), tackles, and recoveries (`recoveries`) feed into the Bonus Points System (`bps`) and the `defensive_contribution` metric, rewarding centre-backs and defensive midfielders even when they do not register goals or assists.
+  - In newer FPL seasons, defensive actions such as clearances, blocks, interceptions (`clearances_blocks_interceptions`), tackles, and recoveries (`recoveries`) feed into the Bonus Points System (`bps`) and the `defensive_contribution` metric, rewarding centre-backs and defensive midfielders even when they do not register goals or assists.
 
 ## 4. Transfers, Rolling Free Transfers (Up to 5), and Player Price Changes
 - **Free Transfers and Banking Up to 5 Free Transfers**:
@@ -71,10 +71,10 @@
 - **Free Hit (`freehit`)**: Allows unlimited temporary transfers for **one Gameweek only**. After the Gameweek finishes, your squad reverts to how it was before the Free Hit was played. Ideal for major **Blank Gameweeks** (when many clubs have 0 fixtures) or **Double Gameweeks**.
 - **Bench Boost (`bboost`)**: Counts the points scored by all 4 of your bench players (`squad_position` 12–15) toward your total Gameweek score in addition to your Starting XI. Best used in a **Double Gameweek** when all 15 squad members have fixtures.
 - **Triple Captain (`3xc`)**: Multiplies your Captain's points by **3** (`multiplier = 3`) instead of 2. Best used on a premium attacker (`Haaland`, `Salah`, `Palmer`, `Saka`) who has a **Double Gameweek** (2 matches in one Gameweek) or a very easy home fixture (`FDR = 1` or `2`).
-- **Assistant Manager Chip (`manager` / `mng_*` columns in `all_seasonal_data.csv`)**:
+- **Assistant Manager Chip**:
   - Activated for 3 consecutive Gameweeks using your bank balance.
-  - Earns points based on the real-life club's result: Win (`mng_win`: +6 pts), Draw (`mng_draw`: +3 pts), Loss (`mng_loss`: 0 pts), Goals Scored (`mng_goals_scored`: +1 pt per goal), Clean Sheet (`mng_clean_sheets`: +2 pts).
-  - **Table Bonus (Underdog Bonus)**: If your chosen club beats or draws against an opponent ranked at least **5 places higher** in the Premier League table at the start of the Gameweek, you earn an extra Underdog Win bonus (`mng_underdog_win`: +10 pts, total 16 pts for the win) or Underdog Draw bonus (`mng_underdog_draw`: +5 pts, total 8 pts for the draw).
+  - Earns points based on the real-life club's result. A win earns 6 points, a draw earns 3, and a loss earns 0. Each goal earns 1 point and a clean sheet earns 2.
+  - **Table Bonus (Underdog Bonus)**. If your chosen club beats or draws against an opponent ranked at least **5 places higher** in the Premier League table at the start of the Gameweek, the chip awards an extra 10 points for a win or 5 for a draw.
 - **One Chip Per Gameweek**: Only one single-Gameweek chip (`Wildcard`, `Free Hit`, `Bench Boost`, `Triple Captain`) can be active in the same Gameweek.
 
 ## 6. Key FPL Strategy & Analytics Concepts (`ep_next`, `FDR`, `xG`, `xA`, `xGI`, `ICT`)

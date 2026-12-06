@@ -101,12 +101,20 @@ def live_forecast(conn, model, as_of, horizon, gw=None, element=None):
             history_matches, deadlines, snapshots, include_rare=True
         )
         teams = build_team_features(archive_history, deadlines, snapshots)
+        prior_seasons = sorted(s for s in archive_history["season"].unique() if s < season)
+        previous_clubs = (
+            set(archive_history.loc[archive_history["season"].eq(prior_seasons[-1]), "home_team"])
+            | set(archive_history.loc[archive_history["season"].eq(prior_seasons[-1]), "away_team"])
+            if prior_seasons
+            else None
+        )
         target_teams = future_team_rows(
             archive_history.loc[archive_history["season"].eq(season)],
             targets,
             deadlines,
             snapshots,
             as_of,
+            previous_clubs=previous_clubs,
         )
         players = scheduled_event_rows(
             roster,

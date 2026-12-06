@@ -66,7 +66,27 @@ def collapse_fixture_scores(rows):
     )
 
 
-def build_team_features(fixtures, deadlines=None, snapshots=None, *, as_of=None):
+def _newly_promoted_flags(sides, previous_clubs=None):
+    clubs_by_season = sides.groupby("season")["team_name"].agg(set).to_dict()
+    seasons = sorted(clubs_by_season)
+    prior_map = {}
+    for idx, season in enumerate(seasons):
+        if idx > 0:
+            prior_map[season] = clubs_by_season[seasons[idx - 1]]
+        elif previous_clubs is not None:
+            prior_map[season] = set(previous_clubs)
+    team_promoted = pd.Series(0.0, index=sides.index)
+    opp_promoted = pd.Series(0.0, index=sides.index)
+    for season, prior in prior_map.items():
+        mask = sides["season"].eq(season)
+        team_promoted.loc[mask] = (~sides.loc[mask, "team_name"].isin(prior)).astype(float)
+        opp_promoted.loc[mask] = (~sides.loc[mask, "opponent_name"].isin(prior)).astype(float)
+    return team_promoted, opp_promoted
+
+
+def build_team_features(
+    fixtures, deadlines=None, snapshots=None, *, as_of=None, previous_clubs=None
+):
     """Represent each team in a fixture once and attach eligible form on both sides."""
     if fixtures.empty or fixtures.duplicated(FIXTURE_KEY).any():
         raise ValueError("Expected a non-empty table of unique season-fixture rows")
@@ -99,6 +119,9 @@ def build_team_features(fixtures, deadlines=None, snapshots=None, *, as_of=None)
         ],
         ignore_index=True,
     )
+    team_promoted, opp_promoted = _newly_promoted_flags(sides, previous_clubs)
+    sides["team_newly_promoted"] = team_promoted
+    sides["opponent_newly_promoted"] = opp_promoted
     history = group_history(
         sides,
         ["season", "team_name"],
@@ -182,8 +205,17 @@ def upcoming_team_features(conn, as_of, gw=None):
         )
 
     current_archive = archive.loc[archive["season"].eq(season)]
+    prior_seasons = sorted(s for s in archive["season"].unique() if s < season)
+    previous_clubs = (
+        set(archive.loc[archive["season"].eq(prior_seasons[-1]), "home_team"])
+        | set(archive.loc[archive["season"].eq(prior_seasons[-1]), "away_team"])
+        if prior_seasons
+        else None
+    )
     return (
-        future_team_rows(current_archive, targets, deadlines, snapshots, as_of),
+        future_team_rows(
+            current_archive, targets, deadlines, snapshots, as_of, previous_clubs=previous_clubs
+        ),
         forecast_coverage(current_archive, schedule, as_of),
     )
 
@@ -198,7 +230,9 @@ def forecast_coverage(current_archive, schedule, as_of):
     }
 
 
-def future_team_rows(current_archive, targets, deadlines, snapshots, as_of):
+def future_team_rows(
+    current_archive, targets, deadlines, snapshots, as_of, *, previous_clubs=None
+):
     history = current_archive.loc[~current_archive["fixture"].isin(targets["fixture"])]
     fixtures = pd.concat(
         [
@@ -209,5 +243,7 @@ def future_team_rows(current_archive, targets, deadlines, snapshots, as_of):
         ],
         ignore_index=True,
     )
-    rows = build_team_features(fixtures, deadlines, snapshots, as_of=as_of)
+    rows = build_team_features(
+        fixtures, deadlines, snapshots, as_of=as_of, previous_clubs=previous_clubs
+    )
     return rows.loc[rows["fixture"].isin(targets["fixture"])]

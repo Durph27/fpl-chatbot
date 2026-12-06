@@ -15,12 +15,23 @@ DEFAULT_MODEL_PATH = Path("data/ml-models/team-goals.json")
 BASELINES = ("venue_average", "recent_form")
 
 
-def poisson_inputs(rows, rates, clubs, *, recent_form):
+def poisson_inputs(rows, rates, clubs, *, recent_form, newly_promoted=False):
     """Encode venue, attack/defense club effects, and optional recent strength."""
     features = {"was_home": rows["was_home"].astype(float)}
     for club in clubs:
         features[f"attack_{club}"] = rows["team_name"].eq(club).astype(float)
         features[f"defense_{club}"] = rows["opponent_name"].eq(club).astype(float)
+    if newly_promoted:
+        features["attack_newly_promoted"] = (
+            rows["team_newly_promoted"].astype(float)
+            if "team_newly_promoted" in rows.columns
+            else 0.0
+        )
+        features["defense_newly_promoted"] = (
+            rows["opponent_newly_promoted"].astype(float)
+            if "opponent_newly_promoted" in rows.columns
+            else 0.0
+        )
     if recent_form:
         for window in WINDOWS:
             attack, defense = form_strengths(rows, rates, window)
@@ -73,7 +84,11 @@ class TeamGoalsModel:
             return baseline_goals(rows, rates, method["method"])
         coefficients = pd.Series(method["coefficients"], dtype=float)
         features = poisson_inputs(
-            rows, rates, self.artifact["clubs"], recent_form=method["recent_form"]
+            rows,
+            rates,
+            self.artifact["clubs"],
+            recent_form=method["recent_form"],
+            newly_promoted=bool(method.get("newly_promoted", False)),
         )
         return np.exp(method["intercept"] + features.dot(coefficients)).to_numpy()
 

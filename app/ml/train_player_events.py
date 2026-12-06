@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import itertools
 import json
 import sys
 from pathlib import Path
@@ -27,7 +28,7 @@ from app.ml.event_context import (
     upstream_context,
 )
 from app.ml.event_data import COUNTS, EVENTS, live_event_rows, load_event_rows
-from app.ml.features import PLAYER_POSITIONS, split_defcon_by_gameweek
+from app.ml.features import PLAYER_POSITIONS, RESULT_DELAY, split_defcon_by_gameweek
 from app.ml.player_events import (
     BONUS_OUTPUTS,
     COUNT_OUTPUTS,
@@ -47,11 +48,15 @@ from app.ml_data.schema import MATCH_KEY
 VALIDATION_SEASON = "2024-25"
 TEST_SEASON = "2025-26"
 TRAIN_STARTS = ("2020-21", "2022-23")
+MAX_EVENT_ROUNDS = 600
+STOPPING_ROUNDS = 35
 EVENT_ROUNDS = 150
+TREE_SETTINGS = (
+    {"num_leaves": 15, "min_data_in_leaf": 150},
+    {"num_leaves": 31, "min_data_in_leaf": 100},
+)
 MODEL_CONFIG = {
     "learning_rate": 0.05,
-    "num_leaves": 15,
-    "min_data_in_leaf": 100,
     "lambda_l2": 2.0,
     "feature_fraction": 0.85,
     "force_col_wise": True,
@@ -63,19 +68,56 @@ MODEL_CONFIG = {
 EPSILON = 1e-7
 
 
-def _fit_booster(played, event):
-    inputs = event_inputs(played, event, played["minutes"].ge(60))
-    params = MODEL_CONFIG.copy()
+def _event_dataset(rows, event):
+    inputs = event_inputs(rows, event, rows["minutes"].ge(60))
     if event in COUNTS:
-        exposure = played["minutes"] / 90
+        exposure = rows["minutes"] / 90
+        return inputs, rows[event] / exposure, exposure
+    return inputs, rows[event].astype(int), None
+
+
+def _fit_booster(played, event, tree_settings):
+    latest_season = played["season"].max()
+    early_gw = 25 if event == "is_defcon" else 31
+    early = played.loc[played["season"].eq(latest_season) & played["gw"].ge(early_gw)]
+    fit_rows = (
+        played.loc[
+            played["kickoff_time"].add(RESULT_DELAY).lt(early["feature_cutoff"].min())
+            & (played["season"].lt(latest_season) | played["gw"].lt(early_gw))
+        ]
+        if not early.empty
+        else played.iloc[:0]
+    )
+    params = {**MODEL_CONFIG, **tree_settings}
+    if event in COUNTS:
         params["objective"] = "poisson"
-        dataset = lgb.Dataset(inputs, label=played[event] / exposure, weight=exposure)
+        params["metric"] = "poisson"
+    elif event == "is_defcon":
+        params["objective"] = "binary"
+        params["metric"] = "binary_logloss"
     else:
-        params["objective"] = "binary" if event == "is_defcon" else "multiclass"
-        if event == "bonus":
-            params["num_class"] = 4
-        dataset = lgb.Dataset(inputs, label=played[event].astype(int))
-    return lgb.train(params, dataset, num_boost_round=EVENT_ROUNDS)
+        params["objective"] = "multiclass"
+        params["metric"] = "multi_logloss"
+        params["num_class"] = 4
+
+    if len(fit_rows) >= 500 and len(early) >= 100:
+        x_fit, y_fit, w_fit = _event_dataset(fit_rows, event)
+        x_val, y_val, w_val = _event_dataset(early, event)
+        fit_ds = lgb.Dataset(x_fit, label=y_fit, weight=w_fit)
+        val_ds = lgb.Dataset(x_val, label=y_val, weight=w_val, reference=fit_ds)
+        return lgb.train(
+            params,
+            fit_ds,
+            num_boost_round=MAX_EVENT_ROUNDS,
+            valid_sets=[val_ds],
+            callbacks=[lgb.early_stopping(STOPPING_ROUNDS, verbose=False)],
+        )
+    x_all, y_all, w_all = _event_dataset(played, event)
+    return lgb.train(
+        params,
+        lgb.Dataset(x_all, label=y_all, weight=w_all),
+        num_boost_round=EVENT_ROUNDS,
+    )
 
 
 def event_scores(rows, event, predicted):
@@ -132,30 +174,51 @@ def _fit_event(train, validation, event, starts):
         if sample.empty:
             raise ValueError(f"No played fixtures to train {event}")
         prior = fit_baseline(sample, event)
-        print(
-            f"Fitting {event} from {start} on {len(sample):,} appearances",
-            file=sys.stderr,
-            flush=True,
+        base_state = {"method": "baseline", "first_season": start, "prior": prior}
+        base_pred = predict_event(validation, event, base_state, None)
+        base_scores = event_scores(validation, event, base_pred)
+        base_summary = {
+            **base_state,
+            "train_appearances": len(sample),
+            "train_positive": int(sample[event].gt(0).sum()),
+            "validation_rows": len(validation),
+            "validation_positive": int(validation[event].gt(0).sum()),
+            "validation": base_scores,
+        }
+        candidates.append(
+            {key: value for key, value in base_summary.items() if key != "prior"}
         )
-        booster = _fit_booster(sample, event)
-        for method, fitted in (("baseline", None), ("lightgbm", booster)):
-            state = {"method": method, "first_season": start, "prior": prior}
-            predicted = predict_event(validation, event, state, fitted)
+        if best is None or base_scores[primary] < best["validation"][primary]:
+            best = dict(base_summary)
+        for settings in TREE_SETTINGS:
+            print(
+                f"Fitting {event} from {start} on {len(sample):,} appearances ({settings})",
+                file=sys.stderr,
+                flush=True,
+            )
+            booster = _fit_booster(sample, event, settings)
+            state = {
+                "method": "lightgbm",
+                "first_season": start,
+                "settings": settings,
+                "best_iteration": int(booster.best_iteration),
+                "prior": prior,
+            }
+            predicted = predict_event(validation, event, state, booster)
             scores = event_scores(validation, event, predicted)
             summary = {
-                "method": method,
-                "first_season": start,
+                **state,
                 "train_appearances": len(sample),
                 "train_positive": int(sample[event].gt(0).sum()),
                 "validation_rows": len(validation),
                 "validation_positive": int(validation[event].gt(0).sum()),
                 "validation": scores,
             }
-            candidates.append(summary)
-            if best is None or scores[primary] < best["validation"][primary]:
-                best = {**state, **summary}
-                if fitted is not None:
-                    best["booster"] = fitted.model_to_string()
+            candidates.append(
+                {key: value for key, value in summary.items() if key != "prior"}
+            )
+            if scores[primary] < best["validation"][primary]:
+                best = {**summary, "booster": booster.model_to_string()}
     best["candidates"] = candidates
     return best
 

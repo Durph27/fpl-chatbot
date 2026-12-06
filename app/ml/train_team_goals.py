@@ -40,7 +40,8 @@ from app.ml_data.dataset import split_by_season
 
 VALIDATION_SEASON = "2024-25"
 TEST_SEASON = "2025-26"
-L2_STRENGTHS = (0.005, 0.02, 0.08)
+L2_STRENGTHS = (0.005, 0.02, 0.08, 0.20, 0.50)
+RECENCY_DECAYS = (1.0, 0.75)
 DEVIANCE_TOLERANCE = 0.005
 MAX_ITER = 1000
 
@@ -79,13 +80,28 @@ def _fingerprint(rows):
     return hashlib.sha256(hashes.to_numpy().tobytes()).hexdigest()
 
 
-def fit_poisson(train, rates, clubs, recent_form, alpha):
-    inputs = poisson_inputs(train, rates, clubs, recent_form=recent_form)
+def _season_weights(train, recency_decay):
+    if recency_decay == 1.0:
+        return None
+    seasons = sorted(train["season"].unique())
+    max_idx = len(seasons) - 1
+    weights = {season: recency_decay ** (max_idx - idx) for idx, season in enumerate(seasons)}
+    return train["season"].map(weights).to_numpy(dtype=float)
+
+
+def fit_poisson(
+    train, rates, clubs, recent_form, alpha, *, newly_promoted=False, recency_decay=1.0
+):
+    inputs = poisson_inputs(
+        train, rates, clubs, recent_form=recent_form, newly_promoted=newly_promoted
+    )
     model = PoissonRegressor(alpha=alpha, max_iter=MAX_ITER, tol=1e-8)
-    model.fit(inputs, train["goals_for"])
+    model.fit(inputs, train["goals_for"], sample_weight=_season_weights(train, recency_decay))
     return {
         "method": "poisson_form" if recent_form else "poisson_strength",
         "recent_form": recent_form,
+        "newly_promoted": newly_promoted,
+        "recency_decay": recency_decay,
         "alpha": alpha,
         "iterations": int(model.n_iter_),
         "intercept": float(model.intercept_),
@@ -107,8 +123,18 @@ def train_model(train, validation):
     candidates = [
         *({"method": method} for method in BASELINES),
         *(
-            fit_poisson(train, rates, clubs, recent_form, alpha)
-            for recent_form, alpha in itertools.product((False, True), L2_STRENGTHS)
+            fit_poisson(
+                train,
+                rates,
+                clubs,
+                recent_form,
+                alpha,
+                newly_promoted=newly_promoted,
+                recency_decay=recency_decay,
+            )
+            for recent_form, newly_promoted, recency_decay, alpha in itertools.product(
+                (False, True), (False, True), RECENCY_DECAYS, L2_STRENGTHS
+            )
         ),
     ]
     for candidate in candidates:

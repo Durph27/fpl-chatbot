@@ -15,13 +15,16 @@ from app.ml.train_team_goals import fit_poisson
 MINUTE_FEATURES = [
     "position",
     "was_home",
+    "player_value",
+    "value_vs_position",
+    "prev_season_minutes",
     "minutes_ewma",
     "player_rest_days",
     "team_rest_days",
     *(
         f"{field}_{window}"
         for window in (3, 6, 10)
-        for field in ("minutes", "played", "played_60", "prior_matches")
+        for field in ("minutes", "starts", "played", "played_60", "prior_matches")
     ),
 ]
 MINUTES_ROUNDS = 85
@@ -89,7 +92,13 @@ def upstream_context(history, team_history, targets, target_teams):
         rates = league_rates(completed_teams)
         clubs = sorted(completed_teams["team_name"].unique().tolist())
         selected = fit_poisson(
-            completed_teams, rates, clubs, recent_form=True, alpha=0.05
+            completed_teams,
+            rates,
+            clubs,
+            recent_form=True,
+            alpha=0.08,
+            newly_promoted=completed_teams["season"].nunique() >= 2,
+            recency_decay=0.75,
         )
     else:
         rates = {"overall": 1.35, "home": 1.50, "away": 1.20}

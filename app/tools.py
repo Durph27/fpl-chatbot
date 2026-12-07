@@ -1473,7 +1473,7 @@ def run_readonly_sql(sql_query: str) -> dict[str, Any]:
     Main MySQL table structures available for SELECT queries:
       - teams(id, name, short_name, strength, strength_overall_home, strength_overall_away, strength_attack_home, strength_attack_away, strength_defence_home, strength_defence_away)
       - players(id, code, web_name, first_name, second_name, team, element_type, position, price, now_cost, total_points, form, points_per_game, ep_next, minutes, starts, goals_scored, assists, clean_sheets, goals_conceded, yellow_cards, red_cards, saves, bonus, bps, expected_goals, expected_assists, expected_goal_involvements, expected_goals_conceded, ict_index, selected_by_percent, status, news, chance_of_playing_next_round)
-      - fixtures(id, event, team_h, team_a, team_h_score, team_a_score, team_h_difficulty, team_a_difficulty, kickoff_time, finished, started)
+      - fixtures(id, event, team_h, team_a, team_h_score, team_a_score, team_h_difficulty, team_a_difficulty, kickoff_time, finished, finished_provisional, started)
       - events(id, name, deadline_time, finished, is_current, is_next, average_entry_score, highest_score)
       - player_history(element, fixture, opponent_team, total_points, was_home, kickoff_time, round, minutes, goals_scored, assists, clean_sheets, goals_conceded, bps, value, selected)
       - match_stats(season, element, fixture, gw, kickoff_time, team_name, opponent_name, was_home, position, is_manager, total_points, minutes, goals_scored, assists, clean_sheets, bonus, bps, expected_goals, expected_assists, expected_goal_involvements)
@@ -1491,6 +1491,8 @@ def run_readonly_sql(sql_query: str) -> dict[str, Any]:
       - For historical player totals and Gameweek rankings, prefer `historical_player_stats` and `historical_gameweeks`. For a season leaderboard, sum `match_stats.total_points` by season and element, filter out rows where `is_manager` is true, and join `player_seasons` on both season and element for the name.
       - For model forecasts, use `get_predicted_points`.
       - When querying `fixtures` for a team `t.id`:
+        * For current-season match results, totals and rankings, use `(f.finished = 1 OR f.finished_provisional = 1) AND f.team_h_score IS NOT NULL AND f.team_a_score IS NOT NULL`. A provisionally finished fixture already has a full-time score.
+        * Use `f.finished = 1` when the user explicitly asks for finalized results only. For a disputed result, check both finish flags and the recorded score on the fixture.
         * Clean sheet condition: `(f.team_h = t.id AND f.team_a_score = 0) OR (f.team_a = t.id AND f.team_h_score = 0)`
         * Goals scored by `t.id`: `CASE WHEN f.team_h = t.id THEN f.team_h_score ELSE f.team_a_score END`
         * Goals conceded by `t.id`: `CASE WHEN f.team_h = t.id THEN f.team_a_score ELSE f.team_h_score END`

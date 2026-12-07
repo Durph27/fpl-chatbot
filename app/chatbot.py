@@ -51,6 +51,7 @@ STRICT 4-TIER ROUTING & GUARDRAIL POLICY:
        - Prefer these specialized tools for general league-wide FPL questions.
      * Fallback SQL Tool (`run_readonly_sql`):
        - Use for statistical queries on columns that exist in the MySQL schema (`fixtures`, `teams`, `players`, `events`, `player_history`, `managers`, `manager_gw_history`, `manager_squads`, `manager_chips`).
+       - For current-season team results and goals, count fixtures with both scores present and either `fixtures.finished = 1` or `fixtures.finished_provisional = 1`. Use this scope for both rankings and follow-up match lists. If the user asks about a missing fixture, look it up and check its score and both finish flags before answering.
 
 2. TIER 2 — FPL RULES AND STRATEGY (USE LOCAL RAG `search_fpl_knowledge`):
    - Call `search_fpl_knowledge(query)` when the user asks about:

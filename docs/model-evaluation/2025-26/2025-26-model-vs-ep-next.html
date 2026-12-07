@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Đánh giá Mô hình xPts vs FPL ep_next · Mùa 2025-26</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .svg-tip {
+      pointer-events: none;
+      position: fixed;
+      z-index: 50;
+      max-width: 280px;
+      display: none;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-7xl mx-auto px-3 sm:px-6 py-5 space-y-5">
+    <!-- Header -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-4">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div class="space-y-1">
+          <div class="flex flex-wrap items-center gap-2 text-xs text-[var(--muted-foreground)]">
+            <span class="px-2 py-0.5 rounded-full border border-[var(--border)] font-medium text-[var(--foreground)]">Holdout 2025-26</span>
+            <span>M5 = 0.65×M2 + 0.35×M3</span>
+            <span>·</span>
+            <span id="meta-version" class="font-mono"></span>
+          </div>
+          <h1 class="text-xl sm:text-2xl font-bold tracking-tight">
+            So sánh Mô hình xPts với FPL <code class="px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--primary)]">ep_next</code> (2025-26)
+          </h1>
+          <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">
+            Kiểm định tách biệt hoàn toàn theo thời gian (train 2020–24, validation 2024–25, holdout test 2025–26).
+          </p>
+        </div>
+
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <div class="inline-flex rounded-lg border border-[var(--border)] p-1 bg-[var(--background)]" role="group" aria-label="Phạm vi đánh giá">
+            <button id="scope-fair" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium transition">
+              10 GW có ep_next hợp lệ (n=7.452)
+            </button>
+            <button id="scope-full" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium transition">
+              Toàn mùa 38 GW (n=29.747)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Audit Banner -->
+      <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2.5 text-xs text-[var(--muted-foreground)] flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
+        <div>
+          <strong class="text-[var(--foreground)]">Lưu ý kiểm toán dữ liệu ep_next:</strong>
+          Trong kho 2025-26, <code class="text-[var(--foreground)]">xP</code> tại GW <em>t</em> là dự báo sau vòng cho GW <em>t+1</em> (đã dịch +1 GW để chống rò rỉ tương lai).
+          Có 27/38 vòng trường <code class="text-[var(--foreground)]">xP = 0</code> toàn bộ, nên chỉ <strong>10 GW đích</strong> (GW 2–7, 9, 10, 25, 30; n=7.452) có <code class="text-[var(--foreground)]">ep_next</code> hợp lệ để so sánh công bằng.
+        </div>
+        <span id="scope-badge" class="shrink-0 font-mono px-2.5 py-1 rounded-md border border-[var(--border)] text-[var(--foreground)]"></span>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="flex overflow-x-auto whitespace-nowrap gap-1.5 border-b border-[var(--border)] pb-2" aria-label="Bảng phân tích">
+      <button data-tab="overview" class="tab-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition">1. Tổng quan &amp; Mô hình</button>
+      <button data-tab="timeline" class="tab-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition">2. Theo Gameweek (GW 1–38)</button>
+      <button data-tab="calibration" class="tab-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition">3. Hiệu chuẩn &amp; Sai số</button>
+      <button data-tab="segments" class="tab-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition">4. Vị trí &amp; Phân khúc giá</button>
+      <button data-tab="players" class="tab-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition">5. Cầu thủ &amp; Case Studies</button>
+    </nav>
+
+    <!-- TAB 1: OVERVIEW -->
+    <section id="tab-overview" class="tab-panel space-y-5">
+      <div id="kpi-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-semibold">So sánh các biến thể mô hình vs FPL <code class="text-[var(--primary)]">ep_next</code></h2>
+            <p class="text-xs text-[var(--muted-foreground)]">M2 (Phân rã 13 khoản), M3 (LightGBM trực tiếp), M4 (Hurdle 2 giai đoạn), M5 (Ensemble 0.65×M2 + 0.35×M3).</p>
+          </div>
+          <label class="flex items-center gap-2 text-xs text-[var(--muted-foreground)]">
+            Chỉ số biểu đồ:
+            <select id="overview-metric" class="bg-[var(--background)] border border-[var(--border)] rounded-md px-2.5 py-1.5 text-xs text-[var(--foreground)]">
+              <option value="mae">MAE (thấp hơn tốt hơn)</option>
+              <option value="rmse">RMSE (thấp hơn tốt hơn)</option>
+              <option value="pearson_r">Pearson r (cao hơn tốt hơn)</option>
+              <option value="spearman_r">Spearman ρ (cao hơn tốt hơn)</option>
+              <option value="top11_avg_pts">Top-11 TB/GW (cao hơn tốt hơn)</option>
+              <option value="captain_top1_avg_pts">Captain Top-1 TB (cao hơn tốt hơn)</option>
+            </select>
+          </label>
+        </div>
+        <div id="overview-bar-svg" class="w-full overflow-x-auto"></div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+        <h3 class="text-sm font-semibold">Bảng tổng hợp chỉ số chi tiết</h3>
+        <div class="overflow-x-auto">
+          <table id="overview-table" class="w-full text-xs text-left border-collapse"></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: TIMELINE -->
+    <section id="tab-timeline" class="tab-panel hidden space-y-5">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-semibold">Diễn biến theo 38 Gameweek mùa 2025-26</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Vùng nền xám nhạt là 28 vòng không có <code class="text-[var(--foreground)]">ep_next</code> hậu kiểm hợp lệ (GW1 chỉ có pre-season, 27 GW còn lại CSV ghi 0).</p>
+          </div>
+          <label class="flex items-center gap-2 text-xs text-[var(--muted-foreground)]">
+            Chuỗi theo dõi:
+            <select id="timeline-metric" class="bg-[var(--background)] border border-[var(--border)] rounded-md px-2.5 py-1.5 text-xs text-[var(--foreground)]">
+              <option value="mae">MAE theo vòng (thấp hơn tốt hơn)</option>
+              <option value="rmse">RMSE theo vòng (thấp hơn tốt hơn)</option>
+              <option value="r">Pearson r theo vòng (cao hơn tốt hơn)</option>
+              <option value="top11">Top-11 Điểm TB/cầu thủ (cao hơn tốt hơn)</option>
+              <option value="cap_pts">Captain Top-1 Điểm thực tế (cao hơn tốt hơn)</option>
+              <option value="cum_top11">Tổng Top-11 tích lũy trên 10 GW hợp lệ</option>
+            </select>
+          </label>
+        </div>
+        <div id="timeline-svg" class="w-full overflow-x-auto"></div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+        <h3 class="text-sm font-semibold">Chi tiết 10 Gameweek có <code class="text-[var(--primary)]">ep_next</code> hợp lệ + lựa chọn Captain</h3>
+        <div class="overflow-x-auto">
+          <table id="timeline-table" class="w-full text-xs text-left border-collapse"></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: CALIBRATION & RESIDUALS -->
+    <section id="tab-calibration" class="tab-panel hidden space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+          <div>
+            <h2 class="text-base font-semibold">Đường cong hiệu chuẩn (Calibration)</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Dự báo trung bình theo khoảng điểm so với điểm thực tế (đường chéo nét đứt y = x là lý tưởng).</p>
+          </div>
+          <div id="calib-svg" class="w-full overflow-x-auto"></div>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+          <div>
+            <h2 class="text-base font-semibold">Phân phối sai số (Dự báo − Thực tế)</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Tỷ lệ % dòng theo mức lệch điểm. Phân phối tập trung gần 0 và ít đuôi lệch nặng thể hiện dự báo ổn định hơn.</p>
+          </div>
+          <div id="hist-svg" class="w-full overflow-x-auto"></div>
+        </div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-4">
+        <div>
+          <h2 class="text-base font-semibold">Bộ phân loại xác suất bùng nổ Return / Haul (Toàn mùa 2025-26)</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">M5 đi kèm 3 đầu ra xác suất có thứ tự <code class="text-[var(--foreground)]">P(≥10) ≤ P(≥8) ≤ P(≥5)</code> — thông tin mà FPL <code class="text-[var(--foreground)]">ep_next</code> không cung cấp.</p>
+        </div>
+        <div id="haul-cards" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
+        <div id="haul-calib-svg" class="w-full overflow-x-auto"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: SEGMENTS -->
+    <section id="tab-segments" class="tab-panel hidden space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-base font-semibold">Theo Vị trí (GK / DEF / MID / FWD)</h2>
+            <select id="pos-metric" class="bg-[var(--background)] border border-[var(--border)] rounded-md px-2 py-1 text-xs">
+              <option value="mae">MAE</option>
+              <option value="rmse">RMSE</option>
+              <option value="pearson_r">Pearson r</option>
+              <option value="bias">Độ lệch Bias (Pred − Actual)</option>
+            </select>
+          </div>
+          <div id="pos-svg" class="w-full overflow-x-auto"></div>
+          <div class="overflow-x-auto">
+            <table id="pos-table" class="w-full text-xs text-left border-collapse"></table>
+          </div>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-base font-semibold">Theo Phân khúc Giá (£m)</h2>
+            <select id="price-metric" class="bg-[var(--background)] border border-[var(--border)] rounded-md px-2 py-1 text-xs">
+              <option value="bias">Độ lệch Bias (Pred − Actual)</option>
+              <option value="mae">MAE</option>
+              <option value="rmse">RMSE</option>
+              <option value="pearson_r">Pearson r</option>
+            </select>
+          </div>
+          <div id="price-svg" class="w-full overflow-x-auto"></div>
+          <div class="overflow-x-auto">
+            <table id="price-table" class="w-full text-xs text-left border-collapse"></table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: PLAYERS & CASE STUDIES -->
+    <section id="tab-players" class="tab-panel hidden space-y-5">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-semibold">Biểu đồ phân tán Dự báo vs Thực tế (Mẫu đại diện 260 trận, 10 GW hợp lệ)</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Chạm vào từng điểm để xem tên cầu thủ, đối thủ, điểm dự báo và điểm thực tế.</p>
+          </div>
+          <div class="inline-flex rounded-lg border border-[var(--border)] p-1 bg-[var(--background)]">
+            <button id="scatter-m5" type="button" class="px-3 py-1 rounded text-xs font-medium">M5 Ensemble</button>
+            <button id="scatter-ep" type="button" class="px-3 py-1 rounded text-xs font-medium">FPL ep_next</button>
+          </div>
+        </div>
+        <div id="scatter-svg" class="w-full overflow-x-auto"></div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+          <h3 class="text-sm font-semibold">Top 10 trận M5 vượt trội nhất so với <code class="text-[var(--primary)]">ep_next</code></h3>
+          <div class="overflow-x-auto">
+            <table id="m5-wins-table" class="w-full text-xs text-left border-collapse"></table>
+          </div>
+        </div>
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+          <h3 class="text-sm font-semibold">Top 5 trận <code class="text-[var(--warning)]">ep_next</code> bám sát hơn M5</h3>
+          <div class="overflow-x-auto">
+            <table id="ep-wins-table" class="w-full text-xs text-left border-collapse"></table>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h3 class="text-sm font-semibold">Top 60 cầu thủ ghi nhiều điểm nhất mùa 2025-26</h3>
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="player-search" type="search" placeholder="Tìm tên hoặc CLB..." class="bg-[var(--background)] border border-[var(--border)] rounded-md px-2.5 py-1.5 text-xs w-44" />
+            <select id="player-pos-filter" class="bg-[var(--background)] border border-[var(--border)] rounded-md px-2 py-1.5 text-xs">
+              <option value="ALL">Mọi vị trí</option>
+              <option value="GK">GK</option>
+              <option value="DEF">DEF</option>
+              <option value="MID">MID</option>
+              <option value="FWD">FWD</option>
+            </select>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table id="players-table" class="w-full text-xs text-left border-collapse"></table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="svg-tooltip" class="svg-tip bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] rounded-lg shadow-lg px-3 py-2 text-xs"></div>
+
+  <script id="eval-data" type="application/json">{"meta":{"season":"2025-26","event_model_version":"player-events-e86b8e687370cabb","ensemble_model_version":"xpts-ens-060831813bd3f46d","ensemble_weights":[0.65,0.35,0.0],"weight_order":["M2_decomposed","M3_direct","M4_hurdle"],"valid_ep_target_gws":[2,3,4,5,6,7,9,10,25,30],"gw1_preseason_n":690,"gw1_metrics":{"FPL_xp_raw":{"label":"FPL xP (GW1 pre-season)","col":"xp_raw","n":690,"mae":1.5028,"rmse":2.3253,"pearson_r":0.404,"spearman_r":0.4696,"bias":0.0996,"pred_mean":1.4938,"actual_mean":1.3942,"played_mae":2.1435,"played_r":0.2126,"gw1_5_mae":1.5028,"gw1_5_rmse":2.3253,"top11_avg_pts":4.82,"captain_top1_avg_pts":1.0},"M5_ensemble":{"label":"M5 Ensemble","col":"xpts_ensemble","n":690,"mae":1.4645,"rmse":2.3027,"pearson_r":0.4204,"spearman_r":0.5154,"bias":0.0042,"pred_mean":1.3984,"actual_mean":1.3942,"played_mae":2.1379,"played_r":0.211,"gw1_5_mae":1.4645,"gw1_5_rmse":2.3027,"top11_avg_pts":4.36,"captain_top1_avg_pts":8.0}}},"scopes":{"fair_10gw":{"label":"10 GW có ep_next hợp lệ","n":7452,"gws":[2,3,4,5,6,7,9,10,25,30],"models":{"FPL_ep_next":{"label":"FPL ep_next (shifted)","col":"ep_next_shifted","n":7452,"mae":1.1735,"rmse":2.1921,"pearson_r":0.4783,"spearman_r":0.6522,"bias":0.0152,"pred_mean":1.213,"actual_mean":1.1978,"played_mae":2.2611,"played_r":0.1956,"gw1_5_mae":1.3125,"gw1_5_rmse":2.3126,"top11_avg_pts":4.25,"captain_top1_avg_pts":4.7},"M5_ensemble":{"label":"M5 Ensemble","col":"xpts_ensemble","n":7452,"mae":1.0165,"rmse":1.9052,"pearson_r":0.5907,"spearman_r":0.7331,"bias":0.0578,"pred_mean":1.2556,"actual_mean":1.1978,"played_mae":1.9573,"played_r":0.3027,"gw1_5_mae":1.0841,"gw1_5_rmse":1.9808,"top11_avg_pts":5.05,"captain_top1_avg_pts":6.9},"M2_decomposed":{"label":"M2 Decomposed","col":"xpts_m2","n":7452,"mae":1.0196,"rmse":1.9082,"pearson_r":0.5889,"spearman_r":0.7324,"bias":0.0582,"pred_mean":1.256,"actual_mean":1.1978,"played_mae":1.9558,"played_r":0.3001,"gw1_5_mae":1.0924,"gw1_5_rmse":1.9858,"top11_avg_pts":5.03,"captain_top1_avg_pts":6.9},"M3_direct":{"label":"M3 Direct L2","col":"xpts_m3","n":7452,"mae":1.0129,"rmse":1.9077,"pearson_r":0.5896,"spearman_r":0.7302,"bias":0.0571,"pred_mean":1.2549,"actual_mean":1.1978,"played_mae":1.9659,"played_r":0.3015,"gw1_5_mae":1.0709,"gw1_5_rmse":1.9814,"top11_avg_pts":4.94,"captain_top1_avg_pts":8.6},"M4_hurdle":{"label":"M4 Hurdle L2","col":"xpts_m4","n":7452,"mae":1.01,"rmse":1.9061,"pearson_r":0.5898,"spearman_r":0.7315,"bias":0.0391,"pred_mean":1.2369,"actual_mean":1.1978,"played_mae":1.9401,"played_r":0.3038,"gw1_5_mae":1.081,"gw1_5_rmse":1.9809,"top11_avg_pts":4.96,"captain_top1_avg_pts":7.1}},"calibration":{"M5_ensemble":[{"label":"<0.25","n":3287,"pred_mean":0.072,"actual_mean":0.047,"se":0.007},{"label":"0.25-0.75","n":794,"pred_mean":0.456,"actual_mean":0.451,"se":0.045},{"label":"0.75-1.5","n":586,"pred_mean":1.115,"actual_mean":0.978,"se":0.074},{"label":"1.5-2.25","n":738,"pred_mean":1.877,"actual_mean":1.854,"se":0.094},{"label":"2.25-3","n":835,"pred_mean":2.636,"actual_mean":2.426,"se":0.089},{"label":"3-3.75","n":759,"pred_mean":3.361,"actual_mean":3.256,"se":0.115},{"label":"3.75-4.5","n":330,"pred_mean":4.069,"actual_mean":4.209,"se":0.186},{"label":"4.5-5.5","n":97,"pred_mean":4.872,"actual_mean":4.093,"se":0.353},{"label":"5.5-7","n":26,"pred_mean":5.897,"actual_mean":7.308,"se":0.944}],"FPL_ep_next":[{"label":"<0.25","n":3490,"pred_mean":-0.089,"actual_mean":0.169,"se":0.014},{"label":"0.25-0.75","n":774,"pred_mean":0.497,"actual_mean":0.782,"se":0.064},{"label":"0.75-1.5","n":757,"pred_mean":1.054,"actual_mean":1.478,"se":0.092},{"label":"1.5-2.25","n":794,"pred_mean":1.805,"actual_mean":2.005,"se":0.093},{"label":"2.25-3","n":460,"pred_mean":2.558,"actual_mean":2.635,"se":0.134},{"label":"3-3.75","n":411,"pred_mean":3.3,"actual_mean":2.769,"se":0.145},{"label":"3.75-4.5","n":217,"pred_mean":4.039,"actual_mean":3.3,"se":0.25},{"label":"4.5-5.5","n":228,"pred_mean":4.912,"actual_mean":3.079,"se":0.195},{"label":"5.5-7","n":203,"pred_mean":6.053,"actual_mean":3.586,"se":0.213},{"label":">=7","n":118,"pred_mean":8.263,"actual_mean":4.432,"se":0.353}]},"error_histogram":{"M5_ensemble":[{"lo":-8.0,"hi":-7.0,"center":-7.5,"label":"≤-7","count":100,"pct":1.34},{"lo":-7.0,"hi":-6.0,"center":-6.5,"label":"[-7,-6)","count":56,"pct":0.75},{"lo":-6.0,"hi":-5.0,"center":-5.5,"label":"[-6,-5)","count":81,"pct":1.09},{"lo":-5.0,"hi":-4.0,"center":-4.5,"label":"[-5,-4)","count":102,"pct":1.37},{"lo":-4.0,"hi":-3.0,"center":-3.5,"label":"[-4,-3)","count":122,"pct":1.64},{"lo":-3.0,"hi":-2.0,"center":-2.5,"label":"[-3,-2)","count":152,"pct":2.04},{"lo":-2.0,"hi":-1.0,"center":-1.5,"label":"[-2,-1)","count":191,"pct":2.56},{"lo":-1.0,"hi":0.0,"center":-0.5,"label":"[-1,0)","count":522,"pct":7.0},{"lo":0.0,"hi":1.0,"center":0.5,"label":"[0,1)","count":4599,"pct":61.71},{"lo":1.0,"hi":2.0,"center":1.5,"label":"[1,2)","count":904,"pct":12.13},{"lo":2.0,"hi":3.0,"center":2.5,"label":"[2,3)","count":455,"pct":6.11},{"lo":3.0,"hi":4.0,"center":3.5,"label":"[3,4)","count":145,"pct":1.95},{"lo":4.0,"hi":5.0,"center":4.5,"label":"[4,5)","count":15,"pct":0.2},{"lo":5.0,"hi":6.0,"center":5.5,"label":"[5,6)","count":5,"pct":0.07},{"lo":6.0,"hi":7.0,"center":6.5,"label":"[6,7)","count":2,"pct":0.03},{"lo":7.0,"hi":8.0,"center":7.5,"label":"≥7","count":1,"pct":0.01}],"FPL_ep_next":[{"lo":-8.0,"hi":-7.0,"center":-7.5,"label":"≤-7","count":116,"pct":1.56},{"lo":-7.0,"hi":-6.0,"center":-6.5,"label":"[-7,-6)","count":66,"pct":0.89},{"lo":-6.0,"hi":-5.0,"center":-5.5,"label":"[-6,-5)","count":88,"pct":1.18},{"lo":-5.0,"hi":-4.0,"center":-4.5,"label":"[-5,-4)","count":89,"pct":1.19},{"lo":-4.0,"hi":-3.0,"center":-3.5,"label":"[-4,-3)","count":121,"pct":1.62},{"lo":-3.0,"hi":-2.0,"center":-2.5,"label":"[-3,-2)","count":129,"pct":1.73},{"lo":-2.0,"hi":-1.0,"center":-1.5,"label":"[-2,-1)","count":281,"pct":3.77},{"lo":-1.0,"hi":0.0,"center":-0.5,"label":"[-1,0)","count":1096,"pct":14.71},{"lo":0.0,"hi":1.0,"center":0.5,"label":"[0,1)","count":3822,"pct":51.29},{"lo":1.0,"hi":2.0,"center":1.5,"label":"[1,2)","count":792,"pct":10.63},{"lo":2.0,"hi":3.0,"center":2.5,"label":"[2,3)","count":415,"pct":5.57},{"lo":3.0,"hi":4.0,"center":3.5,"label":"[3,4)","count":209,"pct":2.8},{"lo":4.0,"hi":5.0,"center":4.5,"label":"[4,5)","count":121,"pct":1.62},{"lo":5.0,"hi":6.0,"center":5.5,"label":"[5,6)","count":56,"pct":0.75},{"lo":6.0,"hi":7.0,"center":6.5,"label":"[6,7)","count":25,"pct":0.34},{"lo":7.0,"hi":8.0,"center":7.5,"label":"≥7","count":26,"pct":0.35}]},"by_position":[{"group":"GK","n":862,"actual_mean":0.767,"models":{"FPL_ep_next":{"n":862,"mae":0.8587,"rmse":1.6751,"pearson_r":0.5606,"bias":0.1176,"pred_mean":0.884},"M5_ensemble":{"n":862,"mae":0.6238,"rmse":1.3619,"pearson_r":0.6822,"bias":0.0736,"pred_mean":0.84},"M2_decomposed":{"n":862,"mae":0.6223,"rmse":1.3686,"pearson_r":0.6786,"bias":0.0717,"pred_mean":0.839},"M3_direct":{"n":862,"mae":0.6277,"rmse":1.3561,"pearson_r":0.6854,"bias":0.0772,"pred_mean":0.844},"M4_hurdle":{"n":862,"mae":0.5959,"rmse":1.3592,"pearson_r":0.6823,"bias":0.024,"pred_mean":0.791}}},{"group":"DEF","n":2453,"actual_mean":1.287,"models":{"FPL_ep_next":{"n":2453,"mae":1.3688,"rmse":2.437,"pearson_r":0.43,"bias":0.0504,"pred_mean":1.337},"M5_ensemble":{"n":2453,"mae":1.1482,"rmse":2.0775,"pearson_r":0.568,"bias":-0.0122,"pred_mean":1.274},"M2_decomposed":{"n":2453,"mae":1.1503,"rmse":2.0784,"pearson_r":0.5676,"bias":-0.0131,"pred_mean":1.273},"M3_direct":{"n":2453,"mae":1.146,"rmse":2.0823,"pearson_r":0.5647,"bias":-0.0104,"pred_mean":1.276},"M4_hurdle":{"n":2453,"mae":1.1479,"rmse":2.0813,"pearson_r":0.5657,"bias":-0.0194,"pred_mean":1.267}}},{"group":"MID","n":3323,"actual_mean":1.246,"models":{"FPL_ep_next":{"n":3323,"mae":1.133,"rmse":2.1497,"pearson_r":0.4813,"bias":-0.0359,"pred_mean":1.211},"M5_ensemble":{"n":3323,"mae":1.0246,"rmse":1.9171,"pearson_r":0.5806,"bias":0.0893,"pred_mean":1.336},"M2_decomposed":{"n":3323,"mae":1.0289,"rmse":1.9206,"pearson_r":0.5783,"bias":0.0916,"pred_mean":1.338},"M3_direct":{"n":3323,"mae":1.0195,"rmse":1.9197,"pearson_r":0.5801,"bias":0.0851,"pred_mean":1.332},"M4_hurdle":{"n":3323,"mae":1.0215,"rmse":1.9172,"pearson_r":0.5794,"bias":0.074,"pred_mean":1.321}}},{"group":"FWD","n":814,"actual_mean":1.188,"models":{"FPL_ep_next":{"n":814,"mae":1.0838,"rmse":2.0635,"pearson_r":0.5519,"bias":0.0091,"pred_mean":1.197},"M5_ensemble":{"n":814,"mae":1.0021,"rmse":1.8045,"pearson_r":0.631,"bias":0.1231,"pred_mean":1.311},"M2_decomposed":{"n":814,"mae":1.0087,"rmse":1.8101,"pearson_r":0.6278,"bias":0.122,"pred_mean":1.31},"M3_direct":{"n":814,"mae":0.9931,"rmse":1.8055,"pearson_r":0.6313,"bias":0.1252,"pred_mean":1.313},"M4_hurdle":{"n":814,"mae":0.9855,"rmse":1.8016,"pearson_r":0.6313,"bias":0.0885,"pred_mean":1.276}}}],"by_price":[{"group":"4.0-5.5","n":5783,"actual_mean":0.863,"models":{"FPL_ep_next":{"n":5783,"mae":0.9237,"rmse":1.8542,"pearson_r":0.463,"bias":-0.0256,"pred_mean":0.838},"M5_ensemble":{"n":5783,"mae":0.7675,"rmse":1.6037,"pearson_r":0.5932,"bias":0.032,"pred_mean":0.895},"M2_decomposed":{"n":5783,"mae":0.7708,"rmse":1.6041,"pearson_r":0.593,"bias":0.0364,"pred_mean":0.9},"M3_direct":{"n":5783,"mae":0.7634,"rmse":1.6086,"pearson_r":0.5896,"bias":0.0239,"pred_mean":0.887},"M4_hurdle":{"n":5783,"mae":0.7638,"rmse":1.6089,"pearson_r":0.5895,"bias":0.0186,"pred_mean":0.882}}},{"group":"5.5-7.5","n":1422,"actual_mean":2.221,"models":{"FPL_ep_next":{"n":1422,"mae":1.9466,"rmse":2.9586,"pearson_r":0.3521,"bias":0.139,"pred_mean":2.36},"M5_ensemble":{"n":1422,"mae":1.7678,"rmse":2.5756,"pearson_r":0.4677,"bias":0.1035,"pred_mean":2.324},"M2_decomposed":{"n":1422,"mae":1.7694,"rmse":2.5827,"pearson_r":0.4627,"bias":0.09,"pred_mean":2.311},"M3_direct":{"n":1422,"mae":1.7687,"rmse":2.5749,"pearson_r":0.4697,"bias":0.1283,"pred_mean":2.349},"M4_hurdle":{"n":1422,"mae":1.7516,"rmse":2.5677,"pearson_r":0.4722,"bias":0.0695,"pred_mean":2.29}}},{"group":"7.5-9.5","n":195,"actual_mean":2.877,"models":{"FPL_ep_next":{"n":195,"mae":2.4467,"rmse":3.591,"pearson_r":0.3005,"bias":0.3349,"pred_mean":3.212},"M5_ensemble":{"n":195,"mae":2.3575,"rmse":3.1001,"pearson_r":0.4187,"bias":0.5057,"pred_mean":3.383},"M2_decomposed":{"n":195,"mae":2.3604,"rmse":3.1033,"pearson_r":0.4158,"bias":0.5036,"pred_mean":3.381},"M3_direct":{"n":195,"mae":2.3553,"rmse":3.1131,"pearson_r":0.4151,"bias":0.5096,"pred_mean":3.387},"M4_hurdle":{"n":195,"mae":2.3437,"rmse":3.0955,"pearson_r":0.4181,"bias":0.4692,"pred_mean":3.346}}},{"group":">=9.5","n":52,"actual_mean":4.115,"models":{"FPL_ep_next":{"n":52,"mae":3.0365,"rmse":4.3082,"pearson_r":0.4838,"bias":-0.0404,"pred_mean":4.075},"M5_ensemble":{"n":52,"mae":3.1271,"rmse":4.0899,"pearson_r":0.5248,"bias":-0.0035,"pred_mean":4.112},"M2_decomposed":{"n":52,"mae":3.1665,"rmse":4.1414,"pearson_r":0.5058,"bias":-0.0621,"pred_mean":4.053},"M3_direct":{"n":52,"mae":3.0565,"rmse":4.0144,"pearson_r":0.5482,"bias":0.1052,"pred_mean":4.221},"M4_hurdle":{"n":52,"mae":3.1029,"rmse":4.0734,"pearson_r":0.532,"bias":-0.1286,"pred_mean":3.987}}}]},"full_38gw":{"label":"Toàn mùa 2025-26 (38 GW)","n":29747,"gws":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38],"models":{"FPL_ep_next":{"label":"FPL ep_next (shifted)","col":"ep_next_shifted","n":28496,"mae":1.1535,"rmse":2.5068,"pearson_r":0.2191,"spearman_r":0.2554,"bias":-0.8372,"pred_mean":0.3172,"actual_mean":1.1544,"played_mae":2.8171,"played_r":0.0625,"gw1_5_mae":1.3125,"gw1_5_rmse":2.3126,"top11_avg_pts":2.26,"captain_top1_avg_pts":2.19},"M5_ensemble":{"label":"M5 Ensemble","col":"xpts_ensemble","n":29747,"mae":0.9943,"rmse":1.9112,"pearson_r":0.583,"spearman_r":0.7223,"bias":0.0427,"pred_mean":1.1985,"actual_mean":1.1558,"played_mae":1.9847,"played_r":0.2866,"gw1_5_mae":1.1557,"gw1_5_rmse":2.0415,"top11_avg_pts":4.75,"captain_top1_avg_pts":6.0},"M2_decomposed":{"label":"M2 Decomposed","col":"xpts_m2","n":29747,"mae":0.994,"rmse":1.9131,"pearson_r":0.5819,"spearman_r":0.722,"bias":0.0396,"pred_mean":1.1954,"actual_mean":1.1558,"played_mae":1.9834,"played_r":0.2842,"gw1_5_mae":1.1634,"gw1_5_rmse":2.0465,"top11_avg_pts":4.75,"captain_top1_avg_pts":5.5},"M3_direct":{"label":"M3 Direct L2","col":"xpts_m3","n":29747,"mae":0.9975,"rmse":1.9144,"pearson_r":0.5815,"spearman_r":0.7198,"bias":0.0485,"pred_mean":1.2043,"actual_mean":1.1558,"played_mae":1.9941,"played_r":0.2856,"gw1_5_mae":1.144,"gw1_5_rmse":2.042,"top11_avg_pts":4.72,"captain_top1_avg_pts":6.24},"M4_hurdle":{"label":"M4 Hurdle L2","col":"xpts_m4","n":29747,"mae":0.9859,"rmse":1.914,"pearson_r":0.5811,"spearman_r":0.7212,"bias":0.0218,"pred_mean":1.1776,"actual_mean":1.1558,"played_mae":1.9753,"played_r":0.2858,"gw1_5_mae":1.1449,"gw1_5_rmse":2.0448,"top11_avg_pts":4.72,"captain_top1_avg_pts":5.63}},"calibration":{"M5_ensemble":[{"label":"<0.25","n":13424,"pred_mean":0.061,"actual_mean":0.037,"se":0.003},{"label":"0.25-0.75","n":3211,"pred_mean":0.453,"actual_mean":0.414,"se":0.022},{"label":"0.75-1.5","n":2456,"pred_mean":1.11,"actual_mean":0.986,"se":0.037},{"label":"1.5-2.25","n":2882,"pred_mean":1.888,"actual_mean":1.909,"se":0.048},{"label":"2.25-3","n":3358,"pred_mean":2.635,"actual_mean":2.513,"se":0.047},{"label":"3-3.75","n":2797,"pred_mean":3.347,"actual_mean":3.355,"se":0.061},{"label":"3.75-4.5","n":1184,"pred_mean":4.054,"actual_mean":3.997,"se":0.1},{"label":"4.5-5.5","n":359,"pred_mean":4.885,"actual_mean":4.501,"se":0.211},{"label":"5.5-7","n":76,"pred_mean":5.854,"actual_mean":6.066,"se":0.558}],"FPL_ep_next":[{"label":"<0.25","n":24534,"pred_mean":-0.013,"actual_mean":1.001,"se":0.014},{"label":"0.25-0.75","n":774,"pred_mean":0.497,"actual_mean":0.782,"se":0.064},{"label":"0.75-1.5","n":757,"pred_mean":1.054,"actual_mean":1.478,"se":0.092},{"label":"1.5-2.25","n":794,"pred_mean":1.805,"actual_mean":2.005,"se":0.093},{"label":"2.25-3","n":460,"pred_mean":2.558,"actual_mean":2.635,"se":0.134},{"label":"3-3.75","n":411,"pred_mean":3.3,"actual_mean":2.769,"se":0.145},{"label":"3.75-4.5","n":217,"pred_mean":4.039,"actual_mean":3.3,"se":0.25},{"label":"4.5-5.5","n":228,"pred_mean":4.912,"actual_mean":3.079,"se":0.195},{"label":"5.5-7","n":203,"pred_mean":6.053,"actual_mean":3.586,"se":0.213},{"label":">=7","n":118,"pred_mean":8.263,"actual_mean":4.432,"se":0.353}]},"error_histogram":{"M5_ensemble":[{"lo":-8.0,"hi":-7.0,"center":-7.5,"label":"≤-7","count":426,"pct":1.43},{"lo":-7.0,"hi":-6.0,"center":-6.5,"label":"[-7,-6)","count":213,"pct":0.72},{"lo":-6.0,"hi":-5.0,"center":-5.5,"label":"[-6,-5)","count":291,"pct":0.98},{"lo":-5.0,"hi":-4.0,"center":-4.5,"label":"[-5,-4)","count":410,"pct":1.38},{"lo":-4.0,"hi":-3.0,"center":-3.5,"label":"[-4,-3)","count":495,"pct":1.66},{"lo":-3.0,"hi":-2.0,"center":-2.5,"label":"[-3,-2)","count":617,"pct":2.07},{"lo":-2.0,"hi":-1.0,"center":-1.5,"label":"[-2,-1)","count":702,"pct":2.36},{"lo":-1.0,"hi":0.0,"center":-0.5,"label":"[-1,0)","count":1941,"pct":6.53},{"lo":0.0,"hi":1.0,"center":0.5,"label":"[0,1)","count":18760,"pct":63.07},{"lo":1.0,"hi":2.0,"center":1.5,"label":"[1,2)","count":3516,"pct":11.82},{"lo":2.0,"hi":3.0,"center":2.5,"label":"[2,3)","count":1693,"pct":5.69},{"lo":3.0,"hi":4.0,"center":3.5,"label":"[3,4)","count":560,"pct":1.88},{"lo":4.0,"hi":5.0,"center":4.5,"label":"[4,5)","count":96,"pct":0.32},{"lo":5.0,"hi":6.0,"center":5.5,"label":"[5,6)","count":23,"pct":0.08},{"lo":6.0,"hi":7.0,"center":6.5,"label":"[6,7)","count":3,"pct":0.01},{"lo":7.0,"hi":8.0,"center":7.5,"label":"≥7","count":1,"pct":0.0}],"FPL_ep_next":[{"lo":-8.0,"hi":-7.0,"center":-7.5,"label":"≤-7","count":861,"pct":3.02},{"lo":-7.0,"hi":-6.0,"center":-6.5,"label":"[-7,-6)","count":279,"pct":0.98},{"lo":-6.0,"hi":-5.0,"center":-5.5,"label":"[-6,-5)","count":560,"pct":1.97},{"lo":-5.0,"hi":-4.0,"center":-4.5,"label":"[-5,-4)","count":431,"pct":1.51},{"lo":-4.0,"hi":-3.0,"center":-3.5,"label":"[-4,-3)","count":616,"pct":2.16},{"lo":-3.0,"hi":-2.0,"center":-2.5,"label":"[-3,-2)","count":807,"pct":2.83},{"lo":-2.0,"hi":-1.0,"center":-1.5,"label":"[-2,-1)","count":2031,"pct":7.13},{"lo":-1.0,"hi":0.0,"center":-0.5,"label":"[-1,0)","count":3947,"pct":13.85},{"lo":0.0,"hi":1.0,"center":0.5,"label":"[0,1)","count":17267,"pct":60.59},{"lo":1.0,"hi":2.0,"center":1.5,"label":"[1,2)","count":825,"pct":2.9},{"lo":2.0,"hi":3.0,"center":2.5,"label":"[2,3)","count":431,"pct":1.51},{"lo":3.0,"hi":4.0,"center":3.5,"label":"[3,4)","count":213,"pct":0.75},{"lo":4.0,"hi":5.0,"center":4.5,"label":"[4,5)","count":121,"pct":0.42},{"lo":5.0,"hi":6.0,"center":5.5,"label":"[5,6)","count":56,"pct":0.2},{"lo":6.0,"hi":7.0,"center":6.5,"label":"[6,7)","count":25,"pct":0.09},{"lo":7.0,"hi":8.0,"center":7.5,"label":"≥7","count":26,"pct":0.09}]},"by_position":[{"group":"GK","n":3427,"actual_mean":0.748,"models":{"M5_ensemble":{"n":3427,"mae":0.6213,"rmse":1.3947,"pearson_r":0.6768,"bias":0.0556,"pred_mean":0.804},"M2_decomposed":{"n":3427,"mae":0.617,"rmse":1.3983,"pearson_r":0.6747,"bias":0.0518,"pred_mean":0.8},"M3_direct":{"n":3427,"mae":0.631,"rmse":1.3942,"pearson_r":0.6773,"bias":0.0625,"pred_mean":0.811},"M4_hurdle":{"n":3427,"mae":0.5931,"rmse":1.3958,"pearson_r":0.6756,"bias":0.0077,"pred_mean":0.756}}},{"group":"DEF","n":9733,"actual_mean":1.237,"models":{"M5_ensemble":{"n":9733,"mae":1.1377,"rmse":2.0874,"pearson_r":0.5453,"bias":-0.0075,"pred_mean":1.229},"M2_decomposed":{"n":9733,"mae":1.1375,"rmse":2.0893,"pearson_r":0.5442,"bias":-0.0113,"pred_mean":1.226},"M3_direct":{"n":9733,"mae":1.14,"rmse":2.0893,"pearson_r":0.544,"bias":-0.0006,"pred_mean":1.236},"M4_hurdle":{"n":9733,"mae":1.1349,"rmse":2.0894,"pearson_r":0.5441,"bias":-0.0174,"pred_mean":1.219}}},{"group":"MID","n":13309,"actual_mean":1.17,"models":{"M5_ensemble":{"n":13309,"mae":0.9644,"rmse":1.8547,"pearson_r":0.5926,"bias":0.08,"pred_mean":1.25},"M2_decomposed":{"n":13309,"mae":0.9648,"rmse":1.8556,"pearson_r":0.5919,"bias":0.0777,"pred_mean":1.248},"M3_direct":{"n":13309,"mae":0.9668,"rmse":1.8604,"pearson_r":0.5902,"bias":0.0844,"pred_mean":1.255},"M4_hurdle":{"n":13309,"mae":0.9586,"rmse":1.8587,"pearson_r":0.5895,"bias":0.06,"pred_mean":1.23}}},{"group":"FWD","n":3278,"actual_mean":1.283,"models":{"M5_ensemble":{"n":3278,"mae":1.08,"rmse":2.0516,"pearson_r":0.5816,"bias":0.0266,"pred_mean":1.309},"M2_decomposed":{"n":3278,"mae":1.0809,"rmse":2.0557,"pearson_r":0.5794,"bias":0.0227,"pred_mean":1.306},"M3_direct":{"n":3278,"mae":1.0823,"rmse":2.0527,"pearson_r":0.5811,"bias":0.0338,"pred_mean":1.317},"M4_hurdle":{"n":3278,"mae":1.0655,"rmse":2.0543,"pearson_r":0.5801,"bias":-0.0025,"pred_mean":1.28}}}],"by_price":[{"group":"4.0-5.5","n":23728,"actual_mean":0.859,"models":{"M5_ensemble":{"n":23728,"mae":0.766,"rmse":1.6274,"pearson_r":0.5868,"bias":0.0211,"pred_mean":0.88},"M2_decomposed":{"n":23728,"mae":0.7659,"rmse":1.6283,"pearson_r":0.5861,"bias":0.0211,"pred_mean":0.88},"M3_direct":{"n":23728,"mae":0.7685,"rmse":1.6306,"pearson_r":0.5845,"bias":0.0211,"pred_mean":0.88},"M4_hurdle":{"n":23728,"mae":0.7596,"rmse":1.6317,"pearson_r":0.5837,"bias":0.005,"pred_mean":0.864}}},{"group":"5.5-7.5","n":5147,"actual_mean":2.162,"models":{"M5_ensemble":{"n":5147,"mae":1.7631,"rmse":2.5932,"pearson_r":0.4651,"bias":0.1254,"pred_mean":2.287},"M2_decomposed":{"n":5147,"mae":1.7619,"rmse":2.596,"pearson_r":0.4627,"bias":0.1118,"pred_mean":2.274},"M3_direct":{"n":5147,"mae":1.7697,"rmse":2.5983,"pearson_r":0.4635,"bias":0.1506,"pred_mean":2.312},"M4_hurdle":{"n":5147,"mae":1.7467,"rmse":2.591,"pearson_r":0.4654,"bias":0.0893,"pred_mean":2.251}}},{"group":"7.5-9.5","n":667,"actual_mean":3.135,"models":{"M5_ensemble":{"n":667,"mae":2.5648,"rmse":3.517,"pearson_r":0.3797,"bias":0.1169,"pred_mean":3.252},"M2_decomposed":{"n":667,"mae":2.5633,"rmse":3.5202,"pearson_r":0.3771,"bias":0.105,"pred_mean":3.24},"M3_direct":{"n":667,"mae":2.5703,"rmse":3.5244,"pearson_r":0.378,"bias":0.139,"pred_mean":3.274},"M4_hurdle":{"n":667,"mae":2.5359,"rmse":3.5158,"pearson_r":0.3794,"bias":0.054,"pred_mean":3.189}}},{"group":">=9.5","n":205,"actual_mean":3.844,"models":{"M5_ensemble":{"n":205,"mae":3.0109,"rmse":3.7954,"pearson_r":0.4383,"bias":0.225,"pred_mean":4.069},"M2_decomposed":{"n":205,"mae":3.0211,"rmse":3.8269,"pearson_r":0.4206,"bias":0.1508,"pred_mean":3.995},"M3_direct":{"n":205,"mae":3.0014,"rmse":3.7609,"pearson_r":0.4594,"bias":0.3628,"pred_mean":4.207},"M4_hurdle":{"n":205,"mae":3.04,"rmse":3.8301,"pearson_r":0.419,"bias":0.1597,"pred_mean":4.004}}}]}},"gw_timeline":[{"gw":1,"n":690,"ep_valid":false,"actual_mean":1.394,"m5_mae":1.4645,"ep_mae":null,"m5_rmse":2.3027,"ep_rmse":null,"m5_r":0.4204,"ep_r":null,"m5_top11":4.36,"ep_top11":null,"m5_cap_pts":8,"m5_cap_name":"Mohamed Salah","ep_cap_pts":null,"ep_cap_name":null},{"gw":2,"n":705,"ep_valid":true,"actual_mean":1.284,"m5_mae":1.1273,"ep_mae":1.5158,"m5_rmse":2.1628,"ep_rmse":2.4794,"m5_r":0.5504,"ep_r":0.3359,"m5_top11":4.73,"ep_top11":2.18,"m5_cap_pts":0,"m5_cap_name":"Cole Palmer","ep_cap_pts":1,"ep_cap_name":"Alisson Becker"},{"gw":3,"n":712,"ep_valid":true,"actual_mean":1.308,"m5_mae":1.1116,"ep_mae":1.3081,"m5_rmse":1.9701,"ep_rmse":2.4241,"m5_r":0.5758,"ep_r":0.4465,"m5_top11":4.91,"ep_top11":2.55,"m5_cap_pts":9,"m5_cap_name":"Erling Haaland","ep_cap_pts":2,"ep_cap_name":"Riccardo Calafiori"},{"gw":4,"n":740,"ep_valid":true,"actual_mean":1.315,"m5_mae":1.1119,"ep_mae":1.239,"m5_rmse":1.9432,"ep_rmse":2.157,"m5_r":0.6069,"ep_r":0.5418,"m5_top11":5.18,"ep_top11":6.36,"m5_cap_pts":9,"m5_cap_name":"Mohamed Salah","ep_cap_pts":3,"ep_cap_name":"Trevoh Chalobah"},{"gw":5,"n":741,"ep_valid":true,"actual_mean":1.124,"m5_mae":0.9815,"ep_mae":1.198,"m5_rmse":1.8145,"ep_rmse":2.1837,"m5_r":0.5768,"ep_r":0.4706,"m5_top11":3.18,"ep_top11":4.27,"m5_cap_pts":5,"m5_cap_name":"Mohamed Salah","ep_cap_pts":1,"ep_cap_name":"Jurriën Timber"},{"gw":6,"n":742,"ep_valid":true,"actual_mean":1.119,"m5_mae":0.9913,"ep_mae":1.0968,"m5_rmse":1.9122,"ep_rmse":2.0644,"m5_r":0.5514,"ep_r":0.5194,"m5_top11":4.0,"ep_top11":3.91,"m5_cap_pts":16,"m5_cap_name":"Erling Haaland","ep_cap_pts":16,"ep_cap_name":"Erling Haaland"},{"gw":7,"n":743,"ep_valid":true,"actual_mean":1.21,"m5_mae":0.9653,"ep_mae":1.1356,"m5_rmse":1.8067,"ep_rmse":2.1312,"m5_r":0.6227,"ep_r":0.4888,"m5_top11":6.82,"ep_top11":5.18,"m5_cap_pts":8,"m5_cap_name":"Erling Haaland","ep_cap_pts":8,"ep_cap_name":"Erling Haaland"},{"gw":8,"n":745,"ep_valid":false,"actual_mean":1.246,"m5_mae":1.0412,"ep_mae":null,"m5_rmse":2.062,"ep_rmse":null,"m5_r":0.5784,"ep_r":null,"m5_top11":4.27,"ep_top11":null,"m5_cap_pts":13,"m5_cap_name":"Erling Haaland","ep_cap_pts":null,"ep_cap_name":null},{"gw":9,"n":746,"ep_valid":true,"actual_mean":1.22,"m5_mae":1.0219,"ep_mae":1.1281,"m5_rmse":2.0089,"ep_rmse":2.2905,"m5_r":0.5666,"ep_r":0.4642,"m5_top11":5.27,"ep_top11":3.73,"m5_cap_pts":3,"m5_cap_name":"Bukayo Saka","ep_cap_pts":2,"ep_cap_name":"Erling Haaland"},{"gw":10,"n":747,"ep_valid":true,"actual_mean":1.187,"m5_mae":0.9576,"ep_mae":1.1091,"m5_rmse":1.7986,"ep_rmse":2.1265,"m5_r":0.6546,"ep_r":0.5213,"m5_top11":6.55,"ep_top11":5.82,"m5_cap_pts":13,"m5_cap_name":"Erling Haaland","ep_cap_pts":2,"ep_cap_name":"Bryan Mbeumo"},{"gw":11,"n":752,"ep_valid":false,"actual_mean":1.277,"m5_mae":1.0248,"ep_mae":null,"m5_rmse":1.9647,"ep_rmse":null,"m5_r":0.617,"ep_r":null,"m5_top11":4.73,"ep_top11":null,"m5_cap_pts":4,"m5_cap_name":"Erling Haaland","ep_cap_pts":null,"ep_cap_name":null},{"gw":12,"n":755,"ep_valid":false,"actual_mean":1.199,"m5_mae":1.0081,"ep_mae":null,"m5_rmse":2.029,"ep_rmse":null,"m5_r":0.5843,"ep_r":null,"m5_top11":3.91,"ep_top11":null,"m5_cap_pts":2,"m5_cap_name":"Mohamed Salah","ep_cap_pts":null,"ep_cap_name":null},{"gw":13,"n":755,"ep_valid":false,"actual_mean":1.15,"m5_mae":1.0062,"ep_mae":null,"m5_rmse":1.9891,"ep_rmse":null,"m5_r":0.5509,"ep_r":null,"m5_top11":4.82,"ep_top11":null,"m5_cap_pts":2,"m5_cap_name":"Erling Haaland","ep_cap_pts":null,"ep_cap_name":null},{"gw":14,"n":758,"ep_valid":false,"actual_mean":1.264,"m5_mae":1.0651,"ep_mae":null,"m5_rmse":2.144,"ep_rmse":null,"m5_r":0.5407,"ep_r":null,"m5_top11":4.18,"ep_top11":null,"m5_cap_pts":14,"m5_cap_name":"Erling Haaland","ep_cap_pts":null,"ep_cap_name":null},{"gw":15,"n":759,"ep_valid":false,"actual_mean":1.217,"m5_mae":1.0296,"ep_mae":null,"m5_rmse":1.9413,"ep_rmse":null,"m5_r":0.6088,"ep_r":null,"m5_top11":6.09,"ep_top11":null,"m5_cap_pts":2,"m5_cap_name":"Erling Haaland","ep_cap_pts":null,"ep_cap_name":null},{"gw":16,"n":760,"ep_valid":false,"actual_mean":1.216,"m5_mae":1.0494,"ep_mae":null,"m5_rmse":2.0799,"ep_rmse":null,"m5_r":0.5761,"ep_r":null,"m5_top11":6.64,"ep_top11":null,"m5_cap_pts":11,"m5_cap_name":"Bukayo Saka","ep_cap_pts":null,"ep_cap_name":null},{"gw":17,"n":770,"ep_valid":false,"actual_mean":1.186,"m5_mae":1.0515,"ep_mae":null,"m5_rmse":1.9971,"ep_rmse":null,"m5_r":0.5509,"ep_r":null,"m5_top11":5.64,"ep_top11":null,"m5_cap_pts":16,"m5_cap_name":"Erling Haaland","ep_cap_pts":null,"ep_cap_name":null},{"gw":18,"n":775,"ep_valid":false,"actual_mean":1.156,"m5_mae":0.9543,"ep_mae":null,"m5_rmse":1.9053,"ep_rmse":null,"m5_r":0.5843,"ep_r":null,"m5_top11":3.27,"ep_top11":null,"m5_cap_pts":7,"m5_cap_name":"Bukayo Saka","ep_cap_pts":null,"ep_cap_name":null},{"gw":19,"n":780,"ep_valid":false,"actual_mean":1.241,"m5_mae":1.0333,"ep_mae":null,"m5_rmse":1.9514,"ep_rmse":null,"m5_r":0.5869,"ep_r":null,"m5_top11":3.64,"ep_top11":null,"m5_cap_pts":6,"m5_cap_name":"Bukayo Saka","ep_cap_pts":null,"ep_cap_name":null},{"gw":20,"n":790,"ep_valid":false,"actual_mean":1.142,"m5_mae":0.948,"ep_mae":null,"m5_rmse":1.8665,"ep_rmse":null,"m5_r":0.6127,"ep_r":null,"m5_top11":5.18,"ep_top11":null,"m5_cap_pts":2,"m5_cap_name":"Erling Haaland","ep_cap_pts":null,"ep_cap_name":null},{"gw":21,"n":795,"ep_valid":false,"actual_mean":1.126,"m5_mae":0.9337,"ep_mae":null,"m5_rmse":1.7831,"ep_rmse":null,"m5_r":0.6241,"ep_r":null,"m5_top11":5.09,"ep_top11":null,"m5_cap_pts":6,"m5_cap_name":"Erling Haaland","ep_cap_pts":null,"ep_cap_name":null},{"gw":22,"n":799,"ep_valid":false,"actual_mean":1.14,"m5_mae":1.0173,"ep_mae":null,"m5_rmse":1.8319,"ep_rmse":null,"m5_r":0.5552,"ep_r":null,"m5_top11":2.91,"ep_top11":null,"m5_cap_pts":2,"m5_cap_name":"Erling Haaland","ep_cap_pts":null,"ep_cap_name":null},{"gw":23,"n":803,"ep_valid":false,"actual_mean":1.11,"m5_mae":1.0104,"ep_mae":null,"m5_rmse":1.8863,"ep_rmse":null,"m5_r":0.5569,"ep_r":null,"m5_top11":5.0,"ep_top11":null,"m5_cap_pts":1,"m5_cap_name":"Erling Haaland","ep_cap_pts":null,"ep_cap_name":null},{"gw":24,"n":811,"ep_valid":false,"actual_mean":1.1,"m5_mae":0.9415,"ep_mae":null,"m5_rmse":1.8194,"ep_rmse":null,"m5_r":0.6138,"ep_r":null,"m5_top11":5.18,"ep_top11":null,"m5_cap_pts":2,"m5_cap_name":"Morgan Rogers","ep_cap_pts":null,"ep_cap_name":null},{"gw":25,"n":817,"ep_valid":true,"actual_mean":1.06,"m5_mae":0.9441,"ep_mae":0.9721,"m5_rmse":1.8125,"ep_rmse":1.9624,"m5_r":0.5944,"ep_r":0.5306,"m5_top11":5.64,"ep_top11":4.82,"m5_cap_pts":5,"m5_cap_name":"Declan Rice","ep_cap_pts":10,"ep_cap_name":"Bruno Borges Fernandes"},{"gw":26,"n":896,"ep_valid":false,"actual_mean":1.049,"m5_mae":0.9492,"ep_mae":null,"m5_rmse":1.8479,"ep_rmse":null,"m5_r":0.5697,"ep_r":null,"m5_top11":5.73,"ep_top11":null,"m5_cap_pts":14,"m5_cap_name":"Antoine Semenyo","ep_cap_pts":null,"ep_cap_name":null},{"gw":27,"n":818,"ep_valid":false,"actual_mean":1.115,"m5_mae":0.9249,"ep_mae":null,"m5_rmse":1.8308,"ep_rmse":null,"m5_r":0.6129,"ep_r":null,"m5_top11":3.0,"ep_top11":null,"m5_cap_pts":4,"m5_cap_name":"Antoine Semenyo","ep_cap_pts":null,"ep_cap_name":null},{"gw":28,"n":819,"ep_valid":false,"actual_mean":1.031,"m5_mae":0.9402,"ep_mae":null,"m5_rmse":1.7959,"ep_rmse":null,"m5_r":0.595,"ep_r":null,"m5_top11":4.36,"ep_top11":null,"m5_cap_pts":2,"m5_cap_name":"Mohamed Salah","ep_cap_pts":null,"ep_cap_name":null},{"gw":29,"n":820,"ep_valid":false,"actual_mean":1.101,"m5_mae":0.9509,"ep_mae":null,"m5_rmse":1.8524,"ep_rmse":null,"m5_r":0.6062,"ep_r":null,"m5_top11":6.0,"ep_top11":null,"m5_cap_pts":7,"m5_cap_name":"Antoine Semenyo","ep_cap_pts":null,"ep_cap_name":null},{"gw":30,"n":822,"ep_valid":true,"actual_mean":1.163,"m5_mae":0.972,"ep_mae":1.0937,"m5_rmse":1.8023,"ep_rmse":2.11,"m5_r":0.6061,"ep_r":0.4806,"m5_top11":4.18,"ep_top11":3.73,"m5_cap_pts":1,"m5_cap_name":"Mohamed Salah","ep_cap_pts":2,"ep_cap_name":"Virgil van Dijk"},{"gw":31,"n":664,"ep_valid":false,"actual_mean":1.113,"m5_mae":0.9398,"ep_mae":null,"m5_rmse":1.8623,"ep_rmse":null,"m5_r":0.59,"ep_r":null,"m5_top11":4.91,"ep_top11":null,"m5_cap_pts":6,"m5_cap_name":"Morgan Rogers","ep_cap_pts":null,"ep_cap_name":null},{"gw":32,"n":826,"ep_valid":false,"actual_mean":1.094,"m5_mae":0.9549,"ep_mae":null,"m5_rmse":2.0519,"ep_rmse":null,"m5_r":0.5267,"ep_r":null,"m5_top11":4.64,"ep_top11":null,"m5_cap_pts":4,"m5_cap_name":"Bruno Borges Fernandes","ep_cap_pts":null,"ep_cap_name":null},{"gw":33,"n":1077,"ep_valid":false,"actual_mean":1.133,"m5_mae":0.8956,"ep_mae":null,"m5_rmse":1.7794,"ep_rmse":null,"m5_r":0.6413,"ep_r":null,"m5_top11":5.36,"ep_top11":null,"m5_cap_pts":3,"m5_cap_name":"Antoine Semenyo","ep_cap_pts":null,"ep_cap_name":null},{"gw":34,"n":582,"ep_valid":false,"actual_mean":1.074,"m5_mae":0.9085,"ep_mae":null,"m5_rmse":1.7469,"ep_rmse":null,"m5_r":0.638,"ep_r":null,"m5_top11":5.18,"ep_top11":null,"m5_cap_pts":5,"m5_cap_name":"Bruno Borges Fernandes","ep_cap_pts":null,"ep_cap_name":null},{"gw":35,"n":832,"ep_valid":false,"actual_mean":1.047,"m5_mae":0.9249,"ep_mae":null,"m5_rmse":1.846,"ep_rmse":null,"m5_r":0.5728,"ep_r":null,"m5_top11":3.91,"ep_top11":null,"m5_cap_pts":7,"m5_cap_name":"Erling Haaland","ep_cap_pts":null,"ep_cap_name":null},{"gw":36,"n":920,"ep_valid":false,"actual_mean":1.071,"m5_mae":0.9333,"ep_mae":null,"m5_rmse":1.8272,"ep_rmse":null,"m5_r":0.582,"ep_r":null,"m5_top11":3.36,"ep_top11":null,"m5_cap_pts":0,"m5_cap_name":"Erling Haaland","ep_cap_pts":null,"ep_cap_name":null},{"gw":37,"n":840,"ep_valid":false,"actual_mean":1.039,"m5_mae":0.8934,"ep_mae":null,"m5_rmse":1.7933,"ep_rmse":null,"m5_r":0.5979,"ep_r":null,"m5_top11":5.64,"ep_top11":null,"m5_cap_pts":9,"m5_cap_name":"Bruno Borges Fernandes","ep_cap_pts":null,"ep_cap_name":null},{"gw":38,"n":841,"ep_valid":false,"actual_mean":1.045,"m5_mae":0.9531,"ep_mae":null,"m5_rmse":1.8223,"ep_rmse":null,"m5_r":0.5395,"ep_r":null,"m5_top11":3.09,"ep_top11":null,"m5_cap_pts":0,"m5_cap_name":"Erling Haaland","ep_cap_pts":null,"ep_cap_name":null}],"haul_classifiers":{"haul_5":{"label":"≥ 5 điểm (Return)","n":29747,"positive":2527,"positive_rate":0.0849,"log_loss":0.2142,"brier":0.066,"roc_auc":0.8649,"captain_top1_avg_pts":5.66,"top5_haul_hit_rate":0.4368,"calibration":[{"rows":19771,"predicted":0.0155,"observed":0.0145},{"rows":3475,"predicted":0.1476,"observed":0.1407},{"rows":2992,"predicted":0.2482,"observed":0.2082},{"rows":2483,"predicted":0.3485,"observed":0.3053},{"rows":791,"predicted":0.433,"observed":0.3439},{"rows":218,"predicted":0.5408,"observed":0.4128},{"rows":17,"predicted":0.618,"observed":0.4706}]},"haul_8":{"label":"≥ 8 điểm (Standout)","n":29747,"positive":1072,"positive_rate":0.036,"log_loss":0.1211,"brier":0.0321,"roc_auc":0.8607,"captain_top1_avg_pts":5.11,"top5_haul_hit_rate":0.2947,"calibration":[{"rows":26367,"predicted":0.0187,"observed":0.0214},{"rows":2868,"predicted":0.1347,"observed":0.1388},{"rows":443,"predicted":0.2326,"observed":0.1919},{"rows":66,"predicted":0.3406,"observed":0.3636},{"rows":3,"predicted":0.4145,"observed":0.0}]},"haul_10":{"label":"≥ 10 điểm (Haul)","n":29747,"positive":512,"positive_rate":0.0172,"log_loss":0.0726,"brier":0.0163,"roc_auc":0.8538,"captain_top1_avg_pts":5.76,"top5_haul_hit_rate":0.1684,"calibration":[{"rows":28815,"predicted":0.01,"observed":0.0144},{"rows":834,"predicted":0.1256,"observed":0.0923},{"rows":98,"predicted":0.2357,"observed":0.2041}]}},"players":{"top_players":[{"element":430,"name":"Erling Haaland","pos":"FWD","team":"Man City","price":14.7,"full_games":38,"full_actual":239,"full_m5":212.1,"full_m5_mae":4.219,"fair_games":10,"fair_actual":85,"fair_m5":56.4,"fair_ep":80.4,"fair_m5_mae":4.87,"fair_ep_mae":4.24},{"element":449,"name":"Bruno Borges Fernandes","pos":"MID","team":"Man Utd","price":10.4,"full_games":38,"full_actual":235,"full_m5":177.3,"full_m5_mae":3.852,"fair_games":10,"fair_actual":55,"fair_m5":49.5,"fair_ep":47.7,"fair_m5_mae":3.336,"fair_ep_mae":3.13},{"element":5,"name":"Gabriel dos Santos Magalhães","pos":"DEF","team":"Arsenal","price":7.3,"full_games":38,"full_actual":209,"full_m5":137.4,"full_m5_mae":3.505,"fair_games":10,"fair_actual":77,"fair_m5":41.9,"fair_ep":66.3,"fair_m5_mae":4.044,"fair_ep_mae":3.63},{"element":82,"name":"Antoine Semenyo","pos":"MID","team":"Bournemouth","price":8.0,"full_games":38,"full_actual":202,"full_m5":192.6,"full_m5_mae":3.239,"fair_games":10,"fair_actual":60,"fair_m5":52.9,"fair_ep":74.6,"fair_m5_mae":3.528,"fair_ep_mae":5.44},{"element":515,"name":"Morgan Gibbs-White","pos":"MID","team":"Nott'm Forest","price":7.6,"full_games":38,"full_actual":188,"full_m5":158.8,"full_m5_mae":3.224,"fair_games":10,"fair_actual":28,"fair_m5":42.1,"fair_ep":31.3,"fair_m5_mae":2.421,"fair_ep_mae":1.87},{"element":624,"name":"Jarrod Bowen","pos":"FWD","team":"West Ham","price":7.8,"full_games":38,"full_actual":187,"full_m5":158.4,"full_m5_mae":2.854,"fair_games":10,"fair_actual":48,"fair_m5":42.1,"fair_ep":45.5,"fair_m5_mae":2.795,"fair_ep_mae":2.99},{"element":21,"name":"Declan Rice","pos":"MID","team":"Arsenal","price":7.2,"full_games":38,"full_actual":184,"full_m5":184.6,"full_m5_mae":2.605,"fair_games":10,"fair_actual":62,"fair_m5":46.1,"fair_ep":50.0,"fair_m5_mae":3.036,"fair_ep_mae":3.38},{"element":136,"name":"Igor Thiago Nascimento Rodrigues","pos":"FWD","team":"Brentford","price":7.2,"full_games":38,"full_actual":181,"full_m5":151.6,"full_m5_mae":3.146,"fair_games":10,"fair_actual":44,"fair_m5":36.4,"fair_ep":41.7,"fair_m5_mae":2.326,"fair_ep_mae":2.87},{"element":517,"name":"Elliot Anderson","pos":"MID","team":"Nott'm Forest","price":5.7,"full_games":38,"full_actual":180,"full_m5":157.4,"full_m5_mae":2.256,"fair_games":10,"fair_actual":28,"fair_m5":41.0,"fair_ep":34.8,"fair_m5_mae":1.435,"fair_ep_mae":1.52},{"element":260,"name":"Marc Guéhi","pos":"DEF","team":"Crystal Palace","price":5.1,"full_games":38,"full_actual":179,"full_m5":140.1,"full_m5_mae":3.187,"fair_games":10,"fair_actual":59,"fair_m5":36.3,"fair_ep":54.6,"fair_m5_mae":3.171,"fair_ep_mae":3.34},{"element":249,"name":"João Pedro Junqueira de Jesus","pos":"FWD","team":"Chelsea","price":7.4,"full_games":38,"full_actual":177,"full_m5":148.1,"full_m5_mae":3.801,"fair_games":10,"fair_actual":58,"fair_m5":43.2,"fair_ep":64.7,"fair_m5_mae":4.026,"fair_ep_mae":4.53},{"element":373,"name":"Virgil van Dijk","pos":"DEF","team":"Liverpool","price":6.1,"full_games":38,"full_actual":175,"full_m5":160.2,"full_m5_mae":2.884,"fair_games":10,"fair_actual":36,"fair_m5":41.9,"fair_ep":57.2,"fair_m5_mae":2.342,"fair_ep_mae":4.02},{"element":72,"name":"Marcos Senesi Barón","pos":"DEF","team":"Bournemouth","price":5.2,"full_games":38,"full_actual":175,"full_m5":136.6,"full_m5_mae":2.587,"fair_games":10,"fair_actual":64,"fair_m5":37.0,"fair_ep":56.8,"fair_m5_mae":3.582,"fair_ep_mae":3.58},{"element":291,"name":"James Tarkowski","pos":"DEF","team":"Everton","price":5.8,"full_games":38,"full_actual":170,"full_m5":143.8,"full_m5_mae":2.724,"fair_games":10,"fair_actual":33,"fair_m5":38.8,"fair_ep":45.6,"fair_m5_mae":2.359,"fair_ep_mae":2.9},{"element":47,"name":"Morgan Rogers","pos":"MID","team":"Aston Villa","price":7.3,"full_games":38,"full_actual":169,"full_m5":173.6,"full_m5_mae":3.242,"fair_games":10,"fair_actual":35,"fair_m5":42.8,"fair_ep":30.0,"fair_m5_mae":2.005,"fair_ep_mae":1.9},{"element":329,"name":"Harry Wilson","pos":"MID","team":"Fulham","price":5.8,"full_games":38,"full_actual":168,"full_m5":123.9,"full_m5_mae":3.084,"fair_games":10,"fair_actual":31,"fair_m5":27.1,"fair_ep":28.3,"fair_m5_mae":2.754,"fair_ep_mae":2.89},{"element":64,"name":"Ollie Watkins","pos":"FWD","team":"Aston Villa","price":8.7,"full_games":38,"full_actual":167,"full_m5":141.5,"full_m5_mae":3.456,"fair_games":10,"fair_actual":24,"fair_m5":37.6,"fair_ep":22.7,"fair_m5_mae":2.125,"fair_ep_mae":1.13},{"element":74,"name":"Adrien Truffert","pos":"DEF","team":"Bournemouth","price":4.8,"full_games":38,"full_actual":165,"full_m5":126.3,"full_m5_mae":2.41,"fair_games":10,"fair_actual":57,"fair_m5":34.2,"fair_ep":41.7,"fair_m5_mae":3.143,"fair_ep_mae":3.49},{"element":457,"name":"Carlos Henrique Casimiro","pos":"MID","team":"Man Utd","price":5.8,"full_games":38,"full_actual":165,"full_m5":121.1,"full_m5_mae":2.841,"fair_games":10,"fair_actual":49,"fair_m5":24.2,"fair_ep":27.6,"fair_m5_mae":3.701,"fair_ep_mae":3.84},{"element":1,"name":"David Raya Martín","pos":"GK","team":"Arsenal","price":6.2,"full_games":38,"full_actual":162,"full_m5":136.0,"full_m5_mae":2.421,"fair_games":10,"fair_actual":50,"fair_m5":36.8,"fair_ep":52.7,"fair_m5_mae":2.083,"fair_ep_mae":2.23},{"element":387,"name":"Dominik Szoboszlai","pos":"MID","team":"Liverpool","price":7.1,"full_games":38,"full_actual":160,"full_m5":169.6,"full_m5_mae":2.953,"fair_games":10,"fair_actual":56,"fair_m5":44.7,"fair_ep":52.1,"fair_m5_mae":3.853,"fair_ep_mae":4.71},{"element":411,"name":"Nico O'Reilly","pos":"DEF","team":"Man City","price":5.3,"full_games":38,"full_actual":160,"full_m5":114.7,"full_m5_mae":3.356,"fair_games":10,"fair_actual":33,"fair_m5":21.7,"fair_ep":38.4,"fair_m5_mae":2.18,"fair_ep_mae":2.72},{"element":303,"name":"James Garner","pos":"MID","team":"Everton","price":5.2,"full_games":38,"full_actual":159,"full_m5":139.0,"full_m5_mae":1.897,"fair_games":10,"fair_actual":42,"fair_m5":35.4,"fair_ep":43.6,"fair_m5_mae":2.079,"fair_ep_mae":2.56},{"element":237,"name":"Enzo Fernández","pos":"MID","team":"Chelsea","price":6.5,"full_games":38,"full_actual":157,"full_m5":166.5,"full_m5_mae":3.181,"fair_games":10,"fair_actual":46,"fair_m5":45.8,"fair_ep":52.2,"fair_m5_mae":3.339,"fair_ep_mae":3.78},{"element":16,"name":"Bukayo Saka","pos":"MID","team":"Arsenal","price":10.0,"full_games":38,"full_actual":157,"full_m5":159.2,"full_m5_mae":2.721,"fair_games":10,"fair_actual":26,"fair_m5":39.1,"fair_ep":32.4,"fair_m5_mae":2.253,"fair_ep_mae":3.16},{"element":257,"name":"Maxence Lacroix","pos":"DEF","team":"Crystal Palace","price":5.2,"full_games":38,"full_actual":154,"full_m5":137.0,"full_m5_mae":2.75,"fair_games":10,"fair_actual":61,"fair_m5":37.0,"fair_ep":40.6,"fair_m5_mae":3.164,"fair_ep_mae":4.16},{"element":488,"name":"Bruno Guimarães Rodriguez Moura","pos":"MID","team":"Newcastle","price":6.9,"full_games":38,"full_actual":154,"full_m5":137.9,"full_m5_mae":2.889,"fair_games":10,"fair_actual":52,"fair_m5":35.8,"fair_ep":37.6,"fair_m5_mae":3.789,"fair_ep_mae":4.06},{"element":407,"name":"Matheus Nunes","pos":"DEF","team":"Man City","price":5.3,"full_games":38,"full_actual":154,"full_m5":123.6,"full_m5_mae":2.864,"fair_games":10,"fair_actual":31,"fair_m5":23.7,"fair_ep":35.3,"fair_m5_mae":2.363,"fair_ep_mae":3.07},{"element":242,"name":"Kiernan Dewsbury-Hall","pos":"MID","team":"Everton","price":5.3,"full_games":38,"full_actual":151,"full_m5":111.8,"full_m5_mae":2.76,"fair_games":10,"fair_actual":37,"fair_m5":32.7,"fair_ep":29.3,"fair_m5_mae":3.339,"fair_ep_mae":4.11},{"element":694,"name":"Nordi Mukiele","pos":"DEF","team":"Sunderland","price":4.6,"full_games":37,"full_actual":151,"full_m5":92.7,"full_m5_mae":3.057,"fair_games":9,"fair_actual":31,"fair_m5":20.2,"fair_ep":39.4,"fair_m5_mae":2.556,"fair_ep_mae":3.6},{"element":8,"name":"Jurriën Timber","pos":"DEF","team":"Arsenal","price":6.0,"full_games":38,"full_actual":149,"full_m5":122.7,"full_m5_mae":2.918,"fair_games":10,"fair_actual":67,"fair_m5":35.9,"fair_ep":70.8,"fair_m5_mae":4.547,"fair_ep_mae":6.14},{"element":119,"name":"Bryan Mbeumo","pos":"MID","team":"Man Utd","price":8.3,"full_games":38,"full_actual":148,"full_m5":157.1,"full_m5_mae":3.205,"fair_games":10,"fair_actual":52,"fair_m5":48.5,"fair_ep":43.7,"fair_m5_mae":3.448,"fair_ep_mae":4.13},{"element":151,"name":"Jan Paul van Hecke","pos":"DEF","team":"Brighton","price":4.7,"full_games":38,"full_actual":148,"full_m5":125.4,"full_m5_mae":2.372,"fair_games":10,"fair_actual":38,"fair_m5":33.6,"fair_ep":27.3,"fair_m5_mae":2.797,"fair_ep_mae":2.79},{"element":547,"name":"Enzo Le Fée","pos":"MID","team":"Sunderland","price":4.8,"full_games":38,"full_actual":147,"full_m5":106.5,"full_m5_mae":2.33,"fair_games":10,"fair_actual":28,"fair_m5":22.8,"fair_ep":27.4,"fair_m5_mae":2.326,"fair_ep_mae":2.8},{"element":390,"name":"Ryan Gravenberch","pos":"MID","team":"Liverpool","price":5.4,"full_games":38,"full_actual":144,"full_m5":135.7,"full_m5_mae":2.406,"fair_games":10,"fair_actual":55,"fair_m5":30.6,"fair_ep":42.3,"fair_m5_mae":3.839,"fair_ep_mae":4.41},{"element":101,"name":"Caoimhín Kelleher","pos":"GK","team":"Brentford","price":4.8,"full_games":38,"full_actual":143,"full_m5":124.5,"full_m5_mae":2.526,"fair_games":10,"fair_actual":25,"fair_m5":31.7,"fair_ep":32.3,"fair_m5_mae":1.97,"fair_ep_mae":2.73},{"element":450,"name":"Matheus Santos Carneiro da Cunha","pos":"MID","team":"Man Utd","price":8.1,"full_games":38,"full_actual":143,"full_m5":134.3,"full_m5_mae":2.626,"fair_games":10,"fair_actual":30,"fair_m5":34.4,"fair_ep":21.7,"fair_m5_mae":2.162,"fair_ep_mae":2.09},{"element":691,"name":"Dominic Calvert-Lewin","pos":"FWD","team":"Leeds","price":5.8,"full_games":37,"full_actual":142,"full_m5":109.6,"full_m5_mae":2.582,"fair_games":9,"fair_actual":29,"fair_m5":22.5,"fair_ep":17.8,"fair_m5_mae":2.315,"fair_ep_mae":2.733},{"element":6,"name":"William Saliba","pos":"DEF","team":"Arsenal","price":6.3,"full_games":38,"full_actual":137,"full_m5":124.4,"full_m5_mae":2.694,"fair_games":10,"fair_actual":41,"fair_m5":31.5,"fair_ep":42.1,"fair_m5_mae":2.83,"fair_ep_mae":3.13},{"element":660,"name":"Anton Stach","pos":"MID","team":"Leeds","price":4.8,"full_games":38,"full_actual":137,"full_m5":108.6,"full_m5_mae":2.846,"fair_games":10,"fair_actual":31,"fair_m5":33.2,"fair_ep":32.1,"fair_m5_mae":2.845,"fair_ep_mae":3.01},{"element":84,"name":"Marcus Tavernier","pos":"MID","team":"Bournemouth","price":5.3,"full_games":38,"full_actual":137,"full_m5":123.1,"full_m5_mae":2.42,"fair_games":10,"fair_actual":39,"fair_m5":34.3,"fair_ep":37.1,"fair_m5_mae":2.222,"fair_ep_mae":3.51},{"element":90,"name":"Alex Scott","pos":"MID","team":"Bournemouth","price":4.9,"full_games":38,"full_actual":136,"full_m5":112.1,"full_m5_mae":1.826,"fair_games":10,"fair_actual":37,"fair_m5":27.1,"fair_ep":34.3,"fair_m5_mae":1.74,"fair_ep_mae":2.37},{"element":670,"name":"Robin Roefs","pos":"GK","team":"Sunderland","price":4.8,"full_games":38,"full_actual":136,"full_m5":111.2,"full_m5_mae":2.525,"fair_games":10,"fair_actual":40,"fair_m5":31.4,"fair_ep":44.4,"fair_m5_mae":3.062,"fair_ep_mae":2.86},{"element":83,"name":"Dango Ouattara","pos":"MID","team":"Bournemouth","price":5.6,"full_games":38,"full_actual":136,"full_m5":106.7,"full_m5_mae":2.713,"fair_games":10,"fair_actual":52,"fair_m5":27.0,"fair_ep":31.7,"fair_m5_mae":4.358,"fair_ep_mae":5.29},{"element":226,"name":"Trevoh Chalobah","pos":"DEF","team":"Chelsea","price":5.4,"full_games":38,"full_actual":136,"full_m5":126.6,"full_m5_mae":2.783,"fair_games":10,"fair_actual":43,"fair_m5":35.3,"fair_ep":50.8,"fair_m5_mae":3.712,"fair_ep_mae":3.8},{"element":256,"name":"Daniel Muñoz Mejía","pos":"DEF","team":"Crystal Palace","price":5.9,"full_games":38,"full_actual":136,"full_m5":102.8,"full_m5_mae":2.639,"fair_games":10,"fair_actual":44,"fair_m5":34.8,"fair_ep":45.9,"fair_m5_mae":2.393,"fair_ep_mae":3.23},{"element":417,"name":"Rayan Cherki","pos":"MID","team":"Man City","price":6.5,"full_games":38,"full_actual":135,"full_m5":118.5,"full_m5_mae":2.661,"fair_games":10,"fair_actual":14,"fair_m5":18.5,"fair_ep":18.2,"fair_m5_mae":2.08,"fair_ep_mae":2.22},{"element":258,"name":"Tyrick Mitchell","pos":"DEF","team":"Crystal Palace","price":5.0,"full_games":38,"full_actual":135,"full_m5":128.8,"full_m5_mae":2.45,"fair_games":10,"fair_actual":46,"fair_m5":36.6,"fair_ep":37.0,"fair_m5_mae":2.354,"fair_ep_mae":2.46},{"element":708,"name":"Mateus Gonçalo Espanha Fernandes","pos":"MID","team":"West Ham","price":5.5,"full_games":36,"full_actual":135,"full_m5":120.4,"full_m5_mae":1.955,"fair_games":8,"fair_actual":32,"fair_m5":23.8,"fair_ep":23.8,"fair_m5_mae":2.261,"fair_ep_mae":1.725},{"element":287,"name":"Jordan Pickford","pos":"GK","team":"Everton","price":5.6,"full_games":38,"full_actual":135,"full_m5":127.6,"full_m5_mae":2.562,"fair_games":10,"fair_actual":35,"fair_m5":35.0,"fair_ep":42.8,"fair_m5_mae":2.734,"fair_ep_mae":2.94},{"element":736,"name":"Gianluigi Donnarumma","pos":"GK","team":"Man City","price":5.6,"full_games":35,"full_actual":135,"full_m5":124.9,"full_m5_mae":2.379,"fair_games":7,"fair_actual":18,"fair_m5":24.0,"fair_ep":31.1,"fair_m5_mae":1.634,"fair_ep_mae":2.443},{"element":354,"name":"Ethan Ampadu","pos":"MID","team":"Leeds","price":4.9,"full_games":38,"full_actual":134,"full_m5":107.8,"full_m5_mae":1.844,"fair_games":10,"fair_actual":24,"fair_m5":23.1,"fair_ep":18.2,"fair_m5_mae":1.591,"fair_ep_mae":1.46},{"element":26,"name":"Martín Zubimendi Ibáñez","pos":"MID","team":"Arsenal","price":4.9,"full_games":38,"full_actual":133,"full_m5":122.9,"full_m5_mae":1.983,"fair_games":10,"fair_actual":48,"fair_m5":35.3,"fair_ep":46.0,"fair_m5_mae":2.886,"fair_ep_mae":3.8},{"element":384,"name":"Cody Gakpo","pos":"MID","team":"Liverpool","price":7.3,"full_games":38,"full_actual":131,"full_m5":150.7,"full_m5_mae":2.387,"fair_games":10,"fair_actual":36,"fair_m5":44.1,"fair_ep":53.3,"fair_m5_mae":2.512,"fair_ep_mae":3.79},{"element":253,"name":"Dean Henderson","pos":"GK","team":"Crystal Palace","price":5.1,"full_games":38,"full_actual":131,"full_m5":126.0,"full_m5_mae":2.414,"fair_games":10,"fair_actual":37,"fair_m5":33.8,"fair_ep":36.5,"fair_m5_mae":2.337,"fair_ep_mae":2.81},{"element":295,"name":"Michael Keane","pos":"DEF","team":"Everton","price":4.5,"full_games":38,"full_actual":131,"full_m5":108.6,"full_m5_mae":2.459,"fair_games":10,"fair_actual":45,"fair_m5":32.2,"fair_ep":34.9,"fair_m5_mae":2.229,"fair_ep_mae":3.27},{"element":414,"name":"Phil Foden","pos":"MID","team":"Man City","price":8.0,"full_games":38,"full_actual":131,"full_m5":131.7,"full_m5_mae":3.227,"fair_games":10,"fair_actual":26,"fair_m5":29.3,"fair_ep":29.5,"fair_m5_mae":2.561,"fair_ep_mae":2.83},{"element":139,"name":"Bart Verbruggen","pos":"GK","team":"Brighton","price":4.6,"full_games":38,"full_actual":130,"full_m5":126.1,"full_m5_mae":2.039,"fair_games":10,"fair_actual":26,"fair_m5":32.7,"fair_ep":16.9,"fair_m5_mae":1.875,"fair_ep_mae":1.41},{"element":374,"name":"Ibrahima Konaté","pos":"DEF","team":"Liverpool","price":5.4,"full_games":38,"full_actual":129,"full_m5":132.5,"full_m5_mae":2.779,"fair_games":10,"fair_actual":35,"fair_m5":34.7,"fair_ep":44.7,"fair_m5_mae":2.632,"fair_ep_mae":4.35},{"element":106,"name":"Nathan Collins","pos":"DEF","team":"Brentford","price":4.9,"full_games":38,"full_actual":129,"full_m5":128.1,"full_m5_mae":2.423,"fair_games":10,"fair_actual":21,"fair_m5":34.3,"fair_ep":33.4,"fair_m5_mae":2.337,"fair_ep_mae":2.66}],"m5_wins":[{"gw":3,"name":"Riccardo Calafiori","pos":"DEF","team":"Arsenal","opp":"Liverpool","home":false,"min":90,"actual":2,"m5":2.32,"ep":14.0,"p10":0.032,"gain":11.68},{"gw":3,"name":"Jurriën Timber","pos":"DEF","team":"Arsenal","opp":"Liverpool","home":false,"min":90,"actual":2,"m5":2.37,"ep":13.0,"p10":0.032,"gain":10.63},{"gw":5,"name":"Jurriën Timber","pos":"DEF","team":"Arsenal","opp":"Man City","home":true,"min":79,"actual":1,"m5":3.39,"ep":11.8,"p10":0.104,"gain":8.41},{"gw":9,"name":"Erling Haaland","pos":"FWD","team":"Man City","opp":"Aston Villa","home":false,"min":90,"actual":2,"m5":5.93,"ep":12.8,"p10":0.239,"gain":6.87},{"gw":3,"name":"Hugo Ekitiké","pos":"FWD","team":"Liverpool","opp":"Arsenal","home":true,"min":78,"actual":2,"m5":3.68,"ep":10.5,"p10":0.046,"gain":6.82},{"gw":3,"name":"Daniel Ballard","pos":"DEF","team":"Sunderland","opp":"Brentford","home":true,"min":0,"actual":0,"m5":2.42,"ep":9.0,"p10":0.025,"gain":6.58},{"gw":7,"name":"Omar Alderete","pos":"DEF","team":"Sunderland","opp":"Man Utd","home":false,"min":90,"actual":0,"m5":3.12,"ep":9.5,"p10":0.024,"gain":6.38},{"gw":5,"name":"João Pedro Junqueira de Jesus","pos":"FWD","team":"Chelsea","opp":"Man Utd","home":false,"min":90,"actual":2,"m5":4.45,"ep":10.8,"p10":0.11,"gain":6.35},{"gw":3,"name":"Antoine Semenyo","pos":"MID","team":"Bournemouth","opp":"Spurs","home":false,"min":90,"actual":2,"m5":4.39,"ep":10.5,"p10":0.046,"gain":6.11},{"gw":3,"name":"David Raya Martín","pos":"GK","team":"Arsenal","opp":"Liverpool","home":false,"min":90,"actual":2,"m5":2.93,"ep":9.0,"p10":0.025,"gain":6.07}],"ep_wins":[{"gw":5,"name":"Marcos Senesi Barón","pos":"DEF","team":"Bournemouth","opp":"Newcastle","home":true,"min":90,"actual":9,"m5":3.94,"ep":8.7,"p10":0.032,"gain":-4.76},{"gw":3,"name":"João Pedro Junqueira de Jesus","pos":"FWD","team":"Chelsea","opp":"Fulham","home":true,"min":90,"actual":9,"m5":4.46,"ep":9.0,"p10":0.11,"gain":-4.54},{"gw":4,"name":"Jurriën Timber","pos":"DEF","team":"Arsenal","opp":"Nott'm Forest","home":true,"min":90,"actual":8,"m5":3.34,"ep":8.2,"p10":0.104,"gain":-4.46},{"gw":9,"name":"Junior Kroupi","pos":"FWD","team":"Bournemouth","opp":"Nott'm Forest","home":true,"min":68,"actual":6,"m5":1.62,"ep":6.0,"p10":0.012,"gain":-4.38},{"gw":3,"name":"Anthony Gordon","pos":"MID","team":"Newcastle","opp":"Leeds","home":false,"min":0,"actual":0,"m5":4.26,"ep":0.0,"p10":0.104,"gain":-4.26}],"scatter_sample":[{"gw":2,"name":"Jurriën Timber","pos":"DEF","opp":"Leeds","actual":24,"m5":2.06,"ep":3.8},{"gw":9,"name":"Micky van de Ven","pos":"DEF","opp":"Everton","actual":23,"m5":3.36,"ep":1.3},{"gw":6,"name":"Omar Alderete","pos":"DEF","opp":"Nott'm Forest","actual":17,"m5":2.9,"ep":5.2},{"gw":3,"name":"Marc Guéhi","pos":"DEF","opp":"Aston Villa","actual":15,"m5":3.44,"ep":4.0},{"gw":9,"name":"Matty Cash","pos":"DEF","opp":"Man City","actual":15,"m5":2.4,"ep":2.0},{"gw":3,"name":"Marcos Senesi Barón","pos":"DEF","opp":"Spurs","actual":14,"m5":2.77,"ep":5.5},{"gw":4,"name":"Micky van de Ven","pos":"DEF","opp":"West Ham","actual":14,"m5":3.01,"ep":4.3},{"gw":2,"name":"Riccardo Calafiori","pos":"DEF","opp":"Leeds","actual":13,"m5":3.33,"ep":3.8},{"gw":3,"name":"Trevoh Chalobah","pos":"DEF","opp":"Fulham","actual":13,"m5":3.54,"ep":7.5},{"gw":6,"name":"Gabriel dos Santos Magalhães","pos":"DEF","opp":"Newcastle","actual":13,"m5":4.18,"ep":4.3},{"gw":9,"name":"Joe Rodon","pos":"DEF","opp":"West Ham","actual":13,"m5":3.34,"ep":3.0},{"gw":4,"name":"Cristian Romero","pos":"DEF","opp":"West Ham","actual":12,"m5":3.26,"ep":5.0},{"gw":6,"name":"Matheus Nunes","pos":"DEF","opp":"Burnley","actual":12,"m5":2.55,"ep":1.0},{"gw":6,"name":"Santiago Ignacio Bueno","pos":"DEF","opp":"Spurs","actual":12,"m5":0.59,"ep":1.5},{"gw":7,"name":"Joško Gvardiol","pos":"DEF","opp":"Brentford","actual":12,"m5":3.26,"ep":4.0},{"gw":6,"name":"Eiran Cashin","pos":"DEF","opp":"Chelsea","actual":0,"m5":0.03,"ep":0.0},{"gw":7,"name":"Jean-Clair Todibo","pos":"DEF","opp":"Arsenal","actual":0,"m5":0.28,"ep":0.0},{"gw":6,"name":"Pedro Porro Sauceda","pos":"DEF","opp":"Wolves","actual":1,"m5":4.14,"ep":3.7},{"gw":2,"name":"Lewis Hall","pos":"DEF","opp":"Liverpool","actual":1,"m5":0.43,"ep":3.8},{"gw":10,"name":"Niall Huggins","pos":"DEF","opp":"Everton","actual":0,"m5":0.03,"ep":0.0},{"gw":30,"name":"Joachim Andersen","pos":"DEF","opp":"Nott'm Forest","actual":7,"m5":1.48,"ep":1.5},{"gw":9,"name":"Chris Richards","pos":"DEF","opp":"Arsenal","actual":2,"m5":2.96,"ep":3.3},{"gw":10,"name":"Bashir Humphreys","pos":"DEF","opp":"Arsenal","actual":0,"m5":0.1,"ep":0.0},{"gw":4,"name":"Matheus Nunes","pos":"DEF","opp":"Man Utd","actual":0,"m5":2.23,"ep":1.5},{"gw":6,"name":"Cristian Romero","pos":"DEF","opp":"Wolves","actual":2,"m5":4.0,"ep":5.3},{"gw":5,"name":"Julián Araujo Zúñiga","pos":"DEF","opp":"Newcastle","actual":0,"m5":0.07,"ep":0.0},{"gw":9,"name":"Kevin Danso","pos":"DEF","opp":"Everton","actual":9,"m5":1.9,"ep":0.3},{"gw":6,"name":"Maxime Estève","pos":"DEF","opp":"Man City","actual":-2,"m5":2.37,"ep":2.5},{"gw":2,"name":"Jan Paul van Hecke","pos":"DEF","opp":"Everton","actual":1,"m5":3.31,"ep":1.9},{"gw":10,"name":"Roman Dixon","pos":"DEF","opp":"Sunderland","actual":0,"m5":0.03,"ep":0.0},{"gw":7,"name":"Reinildo Mandava","pos":"DEF","opp":"Man Utd","actual":0,"m5":0.84,"ep":0.0},{"gw":7,"name":"Pedro Porro Sauceda","pos":"DEF","opp":"Leeds","actual":7,"m5":3.52,"ep":2.7},{"gw":10,"name":"Alex Murphy","pos":"DEF","opp":"West Ham","actual":0,"m5":0.04,"ep":0.0},{"gw":4,"name":"Matai Akinmboni","pos":"DEF","opp":"Brighton","actual":0,"m5":0.05,"ep":0.0},{"gw":25,"name":"Owen Dodgson","pos":"DEF","opp":"West Ham","actual":0,"m5":0.02,"ep":0.0},{"gw":7,"name":"Oleksandr Zinchenko","pos":"DEF","opp":"Newcastle","actual":0,"m5":2.49,"ep":1.5},{"gw":25,"name":"Marli Salmon","pos":"DEF","opp":"Sunderland","actual":0,"m5":0.03,"ep":1.0},{"gw":3,"name":"El Hadji Malick Diouf","pos":"DEF","opp":"Nott'm Forest","actual":10,"m5":2.65,"ep":1.5},{"gw":10,"name":"Jan Paul van Hecke","pos":"DEF","opp":"Leeds","actual":7,"m5":3.74,"ep":5.7},{"gw":25,"name":"Conor Bradley","pos":"DEF","opp":"Man City","actual":0,"m5":0.52,"ep":0.0},{"gw":30,"name":"Adrien Truffert","pos":"DEF","opp":"Burnley","actual":11,"m5":3.93,"ep":6.0},{"gw":6,"name":"Abdukodir Khusanov","pos":"DEF","opp":"Burnley","actual":0,"m5":2.74,"ep":3.3},{"gw":2,"name":"Miodrag Pivaš","pos":"DEF","opp":"Liverpool","actual":0,"m5":0.04,"ep":1.5},{"gw":25,"name":"Calvin Bassey","pos":"DEF","opp":"Everton","actual":0,"m5":1.6,"ep":0.2},{"gw":30,"name":"Jakub Kiwior","pos":"DEF","opp":"Everton","actual":0,"m5":0.06,"ep":0.0},{"gw":9,"name":"Joe Gomez","pos":"DEF","opp":"Brentford","actual":1,"m5":0.3,"ep":1.0},{"gw":9,"name":"Tyrone Mings","pos":"DEF","opp":"Man City","actual":0,"m5":0.72,"ep":0.2},{"gw":10,"name":"Leny Yoro","pos":"DEF","opp":"Nott'm Forest","actual":1,"m5":2.32,"ep":2.7},{"gw":6,"name":"Djed Spence","pos":"DEF","opp":"Wolves","actual":2,"m5":2.59,"ep":2.3},{"gw":30,"name":"Matthijs de Ligt","pos":"DEF","opp":"Aston Villa","actual":0,"m5":0.22,"ep":0.0},{"gw":10,"name":"Daniel Muñoz Mejía","pos":"DEF","opp":"Brentford","actual":6,"m5":3.85,"ep":5.7},{"gw":2,"name":"Omar Richards","pos":"DEF","opp":"Crystal Palace","actual":0,"m5":0.15,"ep":1.9},{"gw":10,"name":"Calvin Ramsay","pos":"DEF","opp":"Aston Villa","actual":0,"m5":0.04,"ep":0.5},{"gw":6,"name":"Leo Fuhr Hjelde","pos":"DEF","opp":"Nott'm Forest","actual":0,"m5":0.03,"ep":0.0},{"gw":25,"name":"Ki-Jana Hoever","pos":"DEF","opp":"Chelsea","actual":0,"m5":0.2,"ep":0.0},{"gw":7,"name":"Triston Rowe","pos":"DEF","opp":"Burnley","actual":0,"m5":0.04,"ep":0.0},{"gw":4,"name":"Elijah Campbell","pos":"DEF","opp":"Aston Villa","actual":0,"m5":0.06,"ep":0.0},{"gw":2,"name":"Virgil van Dijk","pos":"DEF","opp":"Newcastle","actual":3,"m5":4.27,"ep":5.0},{"gw":10,"name":"Jake O'Brien","pos":"DEF","opp":"Sunderland","actual":2,"m5":3.04,"ep":2.3},{"gw":10,"name":"Konstantinos Mavropanos","pos":"DEF","opp":"Newcastle","actual":0,"m5":1.49,"ep":0.0},{"gw":3,"name":"Pau Torres","pos":"DEF","opp":"Crystal Palace","actual":1,"m5":2.33,"ep":1.0},{"gw":5,"name":"Trai Hume","pos":"DEF","opp":"Aston Villa","actual":4,"m5":3.59,"ep":2.5},{"gw":3,"name":"Julio Soler Barreto","pos":"DEF","opp":"Spurs","actual":0,"m5":0.04,"ep":0.0},{"gw":2,"name":"Malick Thiaw","pos":"DEF","opp":"Liverpool","actual":1,"m5":0.29,"ep":3.1},{"gw":25,"name":"Julián Araujo Zúñiga","pos":"DEF","opp":"Aston Villa","actual":0,"m5":0.04,"ep":0.0},{"gw":6,"name":"Erling Haaland","pos":"FWD","opp":"Burnley","actual":16,"m5":6.49,"ep":10.3},{"gw":2,"name":"João Pedro Junqueira de Jesus","pos":"FWD","opp":"West Ham","actual":15,"m5":4.09,"ep":2.9},{"gw":4,"name":"Erling Haaland","pos":"FWD","opp":"Man Utd","actual":13,"m5":6.03,"ep":8.5},{"gw":6,"name":"Igor Thiago Nascimento Rodrigues","pos":"FWD","opp":"Man Utd","actual":13,"m5":3.27,"ep":3.0},{"gw":9,"name":"Zian Flemming","pos":"FWD","opp":"Wolves","actual":13,"m5":1.46,"ep":1.0},{"gw":10,"name":"Erling Haaland","pos":"FWD","opp":"Bournemouth","actual":13,"m5":6.6,"ep":8.2},{"gw":2,"name":"Viktor Gyökeres","pos":"FWD","opp":"Leeds","actual":12,"m5":3.19,"ep":3.3},{"gw":25,"name":"Viktor Gyökeres","pos":"FWD","opp":"Sunderland","actual":12,"m5":3.42,"ep":3.8},{"gw":5,"name":"Dominic Calvert-Lewin","pos":"FWD","opp":"Wolves","actual":11,"m5":2.0,"ep":0.5},{"gw":6,"name":"Danny Welbeck","pos":"FWD","opp":"Chelsea","actual":11,"m5":2.14,"ep":1.7},{"gw":25,"name":"Erling Haaland","pos":"FWD","opp":"Liverpool","actual":11,"m5":4.48,"ep":4.0},{"gw":2,"name":"Hugo Ekitiké","pos":"FWD","opp":"Newcastle","actual":9,"m5":4.2,"ep":3.7},{"gw":3,"name":"João Pedro Junqueira de Jesus","pos":"FWD","opp":"Fulham","actual":9,"m5":4.46,"ep":9.0},{"gw":3,"name":"Erling Haaland","pos":"FWD","opp":"Brighton","actual":9,"m5":5.78,"ep":8.0},{"gw":3,"name":"Jarrod Bowen","pos":"FWD","opp":"Nott'm Forest","actual":9,"m5":4.15,"ep":1.5},{"gw":30,"name":"Richarlison de Andrade","pos":"FWD","opp":"Liverpool","actual":9,"m5":2.09,"ep":2.3},{"gw":6,"name":"Raúl Jiménez Rodríguez","pos":"FWD","opp":"Aston Villa","actual":6,"m5":2.06,"ep":1.0},{"gw":25,"name":"Taiwo Awoniyi","pos":"FWD","opp":"Leeds","actual":0,"m5":0.87,"ep":1.5},{"gw":25,"name":"Fábio Soares Silva","pos":"FWD","opp":"Chelsea","actual":0,"m5":0.03,"ep":0.0},{"gw":9,"name":"Taiwo Awoniyi","pos":"FWD","opp":"Bournemouth","actual":1,"m5":1.42,"ep":-0.2},{"gw":6,"name":"Mateo Joseph Fernández-Regatillo","pos":"FWD","opp":"Bournemouth","actual":0,"m5":0.04,"ep":0.0},{"gw":5,"name":"Chris Wood","pos":"FWD","opp":"Burnley","actual":2,"m5":3.92,"ep":1.2},{"gw":5,"name":"Rodrigo Muniz Carvalho","pos":"FWD","opp":"Brentford","actual":5,"m5":2.96,"ep":1.5},{"gw":30,"name":"Igor Thiago Nascimento Rodrigues","pos":"FWD","opp":"Wolves","actual":6,"m5":4.93,"ep":3.0},{"gw":6,"name":"Eliezer Mayenda Dossou","pos":"FWD","opp":"Nott'm Forest","actual":0,"m5":1.7,"ep":0.5},{"gw":30,"name":"Harry Gray","pos":"FWD","opp":"Crystal Palace","actual":0,"m5":0.03,"ep":0.0},{"gw":2,"name":"Callum Wilson","pos":"FWD","opp":"Chelsea","actual":1,"m5":1.77,"ep":2.5},{"gw":7,"name":"Sean Neave","pos":"FWD","opp":"Nott'm Forest","actual":0,"m5":0.04,"ep":0.0},{"gw":10,"name":"Jayden Danns","pos":"FWD","opp":"Aston Villa","actual":0,"m5":0.03,"ep":0.0},{"gw":10,"name":"Randal Kolo Muani","pos":"FWD","opp":"Chelsea","actual":2,"m5":2.19,"ep":1.0},{"gw":4,"name":"Nathan Fraser","pos":"FWD","opp":"Newcastle","actual":0,"m5":0.06,"ep":0.0},{"gw":9,"name":"Odsonne Édouard","pos":"FWD","opp":"Arsenal","actual":0,"m5":0.08,"ep":0.0},{"gw":3,"name":"Liam Delap","pos":"FWD","opp":"Fulham","actual":1,"m5":3.08,"ep":2.0},{"gw":6,"name":"Sean Neave","pos":"FWD","opp":"Arsenal","actual":0,"m5":0.04,"ep":0.5},{"gw":9,"name":"Darwin Núñez Ribeiro","pos":"FWD","opp":"Brentford","actual":0,"m5":0.12,"ep":0.0},{"gw":9,"name":"Luís Hemir Silva Semedo","pos":"FWD","opp":"Chelsea","actual":0,"m5":0.04,"ep":0.0},{"gw":10,"name":"Alexander Isak","pos":"FWD","opp":"Aston Villa","actual":0,"m5":2.15,"ep":2.1},{"gw":7,"name":"Christantus Uche","pos":"FWD","opp":"Everton","actual":1,"m5":0.57,"ep":-0.7},{"gw":4,"name":"Armando Broja","pos":"FWD","opp":"Liverpool","actual":1,"m5":0.19,"ep":-0.5},{"gw":2,"name":"Ashley Barnes","pos":"FWD","opp":"Sunderland","actual":0,"m5":0.11,"ep":0.5},{"gw":3,"name":"Fábio Soares Silva","pos":"FWD","opp":"Everton","actual":0,"m5":0.1,"ep":0.0},{"gw":6,"name":"Richarlison de Andrade","pos":"FWD","opp":"Wolves","actual":2,"m5":4.08,"ep":4.0},{"gw":25,"name":"Zeki Amdouni","pos":"FWD","opp":"West Ham","actual":0,"m5":0.03,"ep":0.0},{"gw":10,"name":"Enes Ünal","pos":"FWD","opp":"Man City","actual":0,"m5":0.58,"ep":0.2},{"gw":3,"name":"Youssef Ramalho Chermiti","pos":"FWD","opp":"Wolves","actual":0,"m5":0.08,"ep":0.0},{"gw":7,"name":"Norberto Bercique Gomes Betuncal","pos":"FWD","opp":"Crystal Palace","actual":1,"m5":2.77,"ep":1.7},{"gw":4,"name":"Norberto Bercique Gomes Betuncal","pos":"FWD","opp":"Aston Villa","actual":2,"m5":3.14,"ep":3.0},{"gw":9,"name":"Will Lankshear","pos":"FWD","opp":"Everton","actual":0,"m5":0.04,"ep":0.0},{"gw":2,"name":"Joshua Zirkzee","pos":"FWD","opp":"Fulham","actual":0,"m5":0.44,"ep":1.5},{"gw":25,"name":"Igor Jesus Maciel da Cruz","pos":"FWD","opp":"Leeds","actual":1,"m5":3.23,"ep":3.8},{"gw":6,"name":"Saša Kalajdžić","pos":"FWD","opp":"Spurs","actual":0,"m5":0.34,"ep":0.0},{"gw":7,"name":"Dominic Solanke-Mitchell","pos":"FWD","opp":"Leeds","actual":0,"m5":0.48,"ep":0.0},{"gw":25,"name":"Callum Marshall","pos":"FWD","opp":"Burnley","actual":0,"m5":0.06,"ep":0.0},{"gw":2,"name":"Iwan Morgan","pos":"FWD","opp":"Aston Villa","actual":0,"m5":0.07,"ep":1.0},{"gw":7,"name":"Taiwo Awoniyi","pos":"FWD","opp":"Newcastle","actual":0,"m5":0.11,"ep":0.5},{"gw":3,"name":"Marc Guiu Paz","pos":"FWD","opp":"Brentford","actual":1,"m5":0.73,"ep":0.5},{"gw":9,"name":"Viktor Gyökeres","pos":"FWD","opp":"Crystal Palace","actual":2,"m5":5.02,"ep":2.5},{"gw":10,"name":"Niclas Füllkrug","pos":"FWD","opp":"Newcastle","actual":0,"m5":1.02,"ep":0.2},{"gw":7,"name":"Charalampos Kostoulas","pos":"FWD","opp":"Wolves","actual":0,"m5":0.05,"ep":-0.5},{"gw":4,"name":"Richarlison de Andrade","pos":"FWD","opp":"West Ham","actual":1,"m5":3.87,"ep":6.3},{"gw":2,"name":"Lyle Foster","pos":"FWD","opp":"Sunderland","actual":2,"m5":2.38,"ep":0.9},{"gw":5,"name":"Martin Sherif","pos":"FWD","opp":"Liverpool","actual":0,"m5":0.04,"ep":0.0},{"gw":7,"name":"Lyle Foster","pos":"FWD","opp":"Aston Villa","actual":1,"m5":2.57,"ep":2.3},{"gw":30,"name":"Jonah Kusi-Asare","pos":"FWD","opp":"Nott'm Forest","actual":0,"m5":0.1,"ep":0.0},{"gw":4,"name":"Enes Ünal","pos":"FWD","opp":"Brighton","actual":0,"m5":0.26,"ep":0.0},{"gw":2,"name":"Jordan Pickford","pos":"GK","opp":"Brighton","actual":15,"m5":3.44,"ep":4.5},{"gw":4,"name":"Robin Roefs","pos":"GK","opp":"Crystal Palace","actual":10,"m5":3.08,"ep":5.2},{"gw":6,"name":"Robin Roefs","pos":"GK","opp":"Nott'm Forest","actual":10,"m5":3.22,"ep":6.2},{"gw":25,"name":"Mads Hermansen","pos":"GK","opp":"Burnley","actual":10,"m5":0.17,"ep":0.0},{"gw":2,"name":"Guglielmo Vicario","pos":"GK","opp":"Man City","actual":9,"m5":2.86,"ep":3.6},{"gw":7,"name":"Senne Lammens","pos":"GK","opp":"Sunderland","actual":9,"m5":0.29,"ep":0.0},{"gw":3,"name":"Robin Roefs","pos":"GK","opp":"Brentford","actual":8,"m5":2.99,"ep":4.5},{"gw":3,"name":"Alisson Becker","pos":"GK","opp":"Arsenal","actual":8,"m5":2.92,"ep":1.5},{"gw":4,"name":"Bernd Leno","pos":"GK","opp":"Leeds","actual":8,"m5":3.86,"ep":2.2},{"gw":4,"name":"Nick Pope","pos":"GK","opp":"Wolves","actual":8,"m5":3.48,"ep":7.0},{"gw":4,"name":"Guglielmo Vicario","pos":"GK","opp":"West Ham","actual":8,"m5":3.35,"ep":7.0},{"gw":6,"name":"Caoimhín Kelleher","pos":"GK","opp":"Man Utd","actual":8,"m5":3.21,"ep":1.3},{"gw":9,"name":"Emiliano Martínez Romero","pos":"GK","opp":"Man City","actual":8,"m5":2.85,"ep":2.0},{"gw":9,"name":"Đorđe Petrović","pos":"GK","opp":"Nott'm Forest","actual":8,"m5":3.73,"ep":2.7},{"gw":25,"name":"Dean Henderson","pos":"GK","opp":"Brighton","actual":8,"m5":3.21,"ep":3.0},{"gw":10,"name":"Ellery Balcombe","pos":"GK","opp":"Crystal Palace","actual":0,"m5":0.05,"ep":-0.5},{"gw":4,"name":"Angus Gunn","pos":"GK","opp":"Arsenal","actual":0,"m5":0.1,"ep":0.0},{"gw":30,"name":"Dermot Mee","pos":"GK","opp":"Aston Villa","actual":0,"m5":0.05,"ep":0.5},{"gw":30,"name":"José Malheiro de Sá","pos":"GK","opp":"Brentford","actual":0,"m5":2.97,"ep":4.2},{"gw":3,"name":"Tommy Setford","pos":"GK","opp":"Liverpool","actual":0,"m5":0.04,"ep":1.0},{"gw":30,"name":"Robert Lynch Sánchez","pos":"GK","opp":"Newcastle","actual":3,"m5":2.17,"ep":1.8},{"gw":9,"name":"Will Dennis","pos":"GK","opp":"Nott'm Forest","actual":0,"m5":0.07,"ep":0.0},{"gw":6,"name":"Martin Dúbravka","pos":"GK","opp":"Man City","actual":1,"m5":2.51,"ep":2.5},{"gw":9,"name":"Senne Lammens","pos":"GK","opp":"Brighton","actual":2,"m5":2.84,"ep":3.0},{"gw":9,"name":"John Victor Maciel Furtado","pos":"GK","opp":"Bournemouth","actual":0,"m5":0.06,"ep":-0.5},{"gw":10,"name":"Illan Meslier","pos":"GK","opp":"Brighton","actual":0,"m5":0.09,"ep":0.0},{"gw":7,"name":"Gianluigi Donnarumma","pos":"GK","opp":"Brentford","actual":6,"m5":3.26,"ep":4.0},{"gw":4,"name":"Caoimhín Kelleher","pos":"GK","opp":"Chelsea","actual":2,"m5":2.75,"ep":2.8},{"gw":7,"name":"Callan McKenna","pos":"GK","opp":"Fulham","actual":0,"m5":0.07,"ep":0.5},{"gw":6,"name":"Callan McKenna","pos":"GK","opp":"Leeds","actual":0,"m5":0.07,"ep":-0.5},{"gw":25,"name":"Bart Verbruggen","pos":"GK","opp":"Crystal Palace","actual":3,"m5":3.66,"ep":2.2},{"gw":5,"name":"Antonín Kinský","pos":"GK","opp":"Brighton","actual":0,"m5":0.09,"ep":0.0},{"gw":5,"name":"Carlos Miguel dos Santos Pereira","pos":"GK","opp":"Burnley","actual":0,"m5":0.06,"ep":0.0},{"gw":2,"name":"Will Dennis","pos":"GK","opp":"Wolves","actual":0,"m5":0.13,"ep":0.0},{"gw":30,"name":"Kjell Scherpen","pos":"GK","opp":"Sunderland","actual":0,"m5":0.05,"ep":0.0},{"gw":10,"name":"Walter Benítez","pos":"GK","opp":"Brentford","actual":0,"m5":0.06,"ep":-1.0},{"gw":10,"name":"Tom McGill","pos":"GK","opp":"Leeds","actual":0,"m5":0.07,"ep":0.0},{"gw":10,"name":"Giorgi Mamardashvili","pos":"GK","opp":"Aston Villa","actual":7,"m5":3.27,"ep":2.2},{"gw":10,"name":"Remi Matthews","pos":"GK","opp":"Brentford","actual":0,"m5":0.04,"ep":-1.0},{"gw":9,"name":"Julian Eyestone","pos":"GK","opp":"Liverpool","actual":0,"m5":0.04,"ep":0.0},{"gw":25,"name":"Teddy Sharman-Lowe","pos":"GK","opp":"Wolves","actual":0,"m5":0.06,"ep":0.0},{"gw":5,"name":"Illan Meslier","pos":"GK","opp":"Wolves","actual":0,"m5":0.18,"ep":-0.5},{"gw":9,"name":"Ederson Santana de Moraes","pos":"GK","opp":"Aston Villa","actual":0,"m5":0.14,"ep":0.0},{"gw":4,"name":"Etienne Green","pos":"GK","opp":"Liverpool","actual":0,"m5":0.06,"ep":-0.5},{"gw":2,"name":"Steven Benda","pos":"GK","opp":"Man Utd","actual":0,"m5":0.06,"ep":0.0},{"gw":10,"name":"Ármin Pécsi","pos":"GK","opp":"Aston Villa","actual":0,"m5":0.07,"ep":0.5},{"gw":3,"name":"Robert Lynch Sánchez","pos":"GK","opp":"Fulham","actual":6,"m5":3.81,"ep":6.0},{"gw":2,"name":"Aaron Ramsdale","pos":"GK","opp":"Liverpool","actual":0,"m5":0.33,"ep":3.6},{"gw":25,"name":"Jordan Pickford","pos":"GK","opp":"Fulham","actual":2,"m5":3.25,"ep":4.5},{"gw":6,"name":"Filip Marschall","pos":"GK","opp":"Fulham","actual":0,"m5":0.05,"ep":0.0},{"gw":4,"name":"Ellery Balcombe","pos":"GK","opp":"Chelsea","actual":0,"m5":0.06,"ep":0.5},{"gw":3,"name":"Tom King","pos":"GK","opp":"Wolves","actual":0,"m5":0.13,"ep":0.0},{"gw":7,"name":"Max Weiß","pos":"GK","opp":"Aston Villa","actual":0,"m5":0.09,"ep":-1.0},{"gw":3,"name":"Đorđe Petrović","pos":"GK","opp":"Spurs","actual":5,"m5":2.84,"ep":4.0},{"gw":4,"name":"Julian Eyestone","pos":"GK","opp":"Chelsea","actual":0,"m5":0.06,"ep":0.5},{"gw":6,"name":"Aaron Ramsdale","pos":"GK","opp":"Arsenal","actual":0,"m5":0.14,"ep":0.5},{"gw":25,"name":"Carlos Miguel dos Santos Pereira","pos":"GK","opp":"Leeds","actual":0,"m5":0.04,"ep":0.0},{"gw":6,"name":"Matz Sels","pos":"GK","opp":"Sunderland","actual":2,"m5":3.77,"ep":2.5},{"gw":7,"name":"Sam Johnstone","pos":"GK","opp":"Brighton","actual":3,"m5":2.23,"ep":1.7},{"gw":10,"name":"Krisztián Hegyi","pos":"GK","opp":"Newcastle","actual":0,"m5":0.07,"ep":0.0},{"gw":2,"name":"Alisson Becker","pos":"GK","opp":"Newcastle","actual":1,"m5":3.31,"ep":5.0},{"gw":6,"name":"John Victor Maciel Furtado","pos":"GK","opp":"Sunderland","actual":0,"m5":0.1,"ep":0.5},{"gw":10,"name":"Angus Gunn","pos":"GK","opp":"Man Utd","actual":0,"m5":0.07,"ep":0.0},{"gw":5,"name":"Steven Benda","pos":"GK","opp":"Brentford","actual":0,"m5":0.05,"ep":0.0},{"gw":6,"name":"Václav Hladký","pos":"GK","opp":"Man City","actual":0,"m5":0.04,"ep":-0.5},{"gw":25,"name":"Cole Palmer","pos":"MID","opp":"Wolves","actual":20,"m5":4.24,"ep":3.0},{"gw":7,"name":"Antoine Semenyo","pos":"MID","opp":"Fulham","actual":18,"m5":5.56,"ep":8.8},{"gw":4,"name":"Martín Zubimendi Ibáñez","pos":"MID","opp":"Nott'm Forest","actual":16,"m5":3.34,"ep":2.5},{"gw":10,"name":"Diego Gómez Amarilla","pos":"MID","opp":"Leeds","actual":16,"m5":2.0,"ep":1.3},{"gw":5,"name":"Ryan Gravenberch","pos":"MID","opp":"Everton","actual":15,"m5":3.81,"ep":5.5},{"gw":5,"name":"Anton Stach","pos":"MID","opp":"Wolves","actual":15,"m5":3.54,"ep":1.5},{"gw":6,"name":"Sean Longstaff","pos":"MID","opp":"Bournemouth","actual":15,"m5":2.9,"ep":2.5},{"gw":7,"name":"Donyell Malen","pos":"MID","opp":"Burnley","actual":15,"m5":1.8,"ep":1.2},{"gw":9,"name":"Bryan Mbeumo","pos":"MID","opp":"Brighton","actual":15,"m5":4.87,"ep":4.7},{"gw":9,"name":"Carlos Henrique Casimiro","pos":"MID","opp":"Brighton","actual":15,"m5":1.99,"ep":0.3},{"gw":2,"name":"Josh Cullen","pos":"MID","opp":"Sunderland","actual":14,"m5":3.16,"ep":1.0},{"gw":7,"name":"Bruno Guimarães Rodriguez Moura","pos":"MID","opp":"Nott'm Forest","actual":14,"m5":3.97,"ep":1.3},{"gw":10,"name":"Ryan Sessegnon","pos":"MID","opp":"Wolves","actual":14,"m5":3.39,"ep":5.0},{"gw":2,"name":"Dango Ouattara","pos":"MID","opp":"Aston Villa","actual":13,"m5":0.53,"ep":1.1},{"gw":2,"name":"Jaidon Anthony","pos":"MID","opp":"Sunderland","actual":13,"m5":3.45,"ep":1.5},{"gw":3,"name":"Mason Mount","pos":"MID","opp":"Burnley","actual":1,"m5":3.25,"ep":2.5},{"gw":30,"name":"Mathias Jensen","pos":"MID","opp":"Wolves","actual":2,"m5":3.34,"ep":2.2},{"gw":5,"name":"James McConnell","pos":"MID","opp":"Everton","actual":0,"m5":0.05,"ep":1.5},{"gw":30,"name":"Emile Smith Rowe","pos":"MID","opp":"Nott'm Forest","actual":0,"m5":2.68,"ep":1.5},{"gw":5,"name":"Asher Agbinone","pos":"MID","opp":"West Ham","actual":0,"m5":0.04,"ep":0.5},{"gw":9,"name":"Dominic Sadi","pos":"MID","opp":"Nott'm Forest","actual":0,"m5":0.04,"ep":0.0},{"gw":2,"name":"Rodrigo 'Rodri' Hernandez Cascante","pos":"MID","opp":"Spurs","actual":1,"m5":0.45,"ep":2.7},{"gw":5,"name":"Marko Stamenić","pos":"MID","opp":"Burnley","actual":0,"m5":0.05,"ep":0.0},{"gw":30,"name":"Ian Poveda-Ocampo","pos":"MID","opp":"Brighton","actual":0,"m5":0.05,"ep":0.0},{"gw":5,"name":"David Ozoh","pos":"MID","opp":"West Ham","actual":0,"m5":0.04,"ep":0.0},{"gw":3,"name":"Carlos Henrique Casimiro","pos":"MID","opp":"Burnley","actual":5,"m5":2.1,"ep":1.0},{"gw":4,"name":"Amad Diallo","pos":"MID","opp":"Man City","actual":2,"m5":2.87,"ep":2.8},{"gw":25,"name":"Hannibal Mejbri","pos":"MID","opp":"West Ham","actual":2,"m5":0.62,"ep":0.5},{"gw":30,"name":"Leander Dendoncker","pos":"MID","opp":"Man Utd","actual":0,"m5":0.03,"ep":0.0},{"gw":10,"name":"Ben Gannon-Doak","pos":"MID","opp":"Man City","actual":1,"m5":0.62,"ep":1.7},{"gw":9,"name":"Jefferson Lerma Solís","pos":"MID","opp":"Arsenal","actual":1,"m5":0.64,"ep":0.7},{"gw":6,"name":"Harry Wilson","pos":"MID","opp":"Aston Villa","actual":1,"m5":3.03,"ep":3.7},{"gw":25,"name":"Ben Broggio","pos":"MID","opp":"Bournemouth","actual":0,"m5":0.03,"ep":0.0},{"gw":5,"name":"Chemsdine Talbi","pos":"MID","opp":"Aston Villa","actual":2,"m5":2.92,"ep":2.2},{"gw":7,"name":"Matheus França de Oliveira","pos":"MID","opp":"Everton","actual":0,"m5":0.04,"ep":0.0},{"gw":3,"name":"Noah Sadiki","pos":"MID","opp":"Brentford","actual":2,"m5":2.62,"ep":2.5},{"gw":9,"name":"Gustavo Nunes Fernandes Gomes","pos":"MID","opp":"Liverpool","actual":0,"m5":0.06,"ep":0.0},{"gw":10,"name":"Mason Mount","pos":"MID","opp":"Nott'm Forest","actual":0,"m5":1.36,"ep":3.2},{"gw":4,"name":"Dango Ouattara","pos":"MID","opp":"Chelsea","actual":1,"m5":2.57,"ep":5.5},{"gw":7,"name":"Callum Bates","pos":"MID","opp":"Crystal Palace","actual":0,"m5":0.04,"ep":0.0},{"gw":4,"name":"Lewis Miley","pos":"MID","opp":"Wolves","actual":0,"m5":1.84,"ep":2.0},{"gw":4,"name":"Ilia Gruev","pos":"MID","opp":"Fulham","actual":0,"m5":2.07,"ep":1.0},{"gw":30,"name":"Joelinton Cássio Apolinário de Lira","pos":"MID","opp":"Chelsea","actual":1,"m5":2.9,"ep":1.5},{"gw":6,"name":"Morgan Gibbs-White","pos":"MID","opp":"Sunderland","actual":1,"m5":4.75,"ep":2.5},{"gw":5,"name":"Andrew Moran","pos":"MID","opp":"Spurs","actual":0,"m5":0.04,"ep":0.0},{"gw":9,"name":"João Victor Gomes da Silva","pos":"MID","opp":"Burnley","actual":1,"m5":3.12,"ep":3.2},{"gw":4,"name":"Tijjani Reijnders","pos":"MID","opp":"Man Utd","actual":3,"m5":3.81,"ep":5.2},{"gw":25,"name":"Milan Aleksić","pos":"MID","opp":"Arsenal","actual":0,"m5":0.03,"ep":0.0},{"gw":2,"name":"Darko Churlinov","pos":"MID","opp":"Sunderland","actual":0,"m5":0.17,"ep":1.0},{"gw":30,"name":"Diego Gómez Amarilla","pos":"MID","opp":"Sunderland","actual":4,"m5":2.92,"ep":4.8},{"gw":7,"name":"Jacob Murphy","pos":"MID","opp":"Nott'm Forest","actual":1,"m5":3.93,"ep":4.0},{"gw":3,"name":"Jack Harrison","pos":"MID","opp":"Newcastle","actual":1,"m5":0.72,"ep":-0.5},{"gw":4,"name":"Tyler Onyango","pos":"MID","opp":"Aston Villa","actual":0,"m5":0.07,"ep":0.0},{"gw":5,"name":"Isaac Hayden","pos":"MID","opp":"Bournemouth","actual":0,"m5":0.04,"ep":0.0},{"gw":5,"name":"Jaydon Banel","pos":"MID","opp":"Nott'm Forest","actual":0,"m5":0.05,"ep":-1.5},{"gw":25,"name":"Jérémy Doku","pos":"MID","opp":"Liverpool","actual":0,"m5":1.4,"ep":0.0},{"gw":30,"name":"Daniel James","pos":"MID","opp":"Crystal Palace","actual":0,"m5":1.03,"ep":0.7},{"gw":4,"name":"Brajan Gruda","pos":"MID","opp":"Bournemouth","actual":1,"m5":1.76,"ep":2.8},{"gw":10,"name":"Callum Hudson-Odoi","pos":"MID","opp":"Man Utd","actual":2,"m5":2.27,"ep":1.0},{"gw":9,"name":"Douglas Luiz Soares de Paulo","pos":"MID","opp":"Bournemouth","actual":0,"m5":1.76,"ep":-0.2},{"gw":2,"name":"Dominic Sadi","pos":"MID","opp":"Wolves","actual":0,"m5":0.08,"ep":0.0},{"gw":9,"name":"Matt O'Riley","pos":"MID","opp":"Man Utd","actual":0,"m5":0.42,"ep":0.0},{"gw":7,"name":"Marcus Edwards","pos":"MID","opp":"Aston Villa","actual":0,"m5":0.15,"ep":-1.0},{"gw":3,"name":"Joe Hodge","pos":"MID","opp":"Everton","actual":0,"m5":0.06,"ep":0.0},{"gw":7,"name":"Simon Adingra","pos":"MID","opp":"Man Utd","actual":1,"m5":1.57,"ep":0.8}]}}</script>
+  <script>
+  (function() {
+    // Fallback theme tokens ONLY when opened outside Antigravity host (never touches :root CSS).
+    const rootStyle = getComputedStyle(document.documentElement);
+    if (!rootStyle.getPropertyValue('--background').trim()) {
+      const dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const tokens = dark ? {
+        '--background': '#0b1020', '--card': '#12192e', '--border': '#26314f', '--card-border': '#26314f',
+        '--foreground': '#e6edf7', '--muted-foreground': '#94a3b8', '--secondary': '#1c2642',
+        '--primary': '#38bdf8', '--primary-foreground': '#0b1020', '--success': '#22c55e', '--warning': '#f59e0b', '--error': '#ef4444',
+        '--chart-1': '#38bdf8', '--chart-2': '#f59e0b', '--chart-3': '#22c55e', '--chart-4': '#a855f7', '--chart-5': '#ec4899'
+      } : {
+        '--background': '#f8fafc', '--card': '#ffffff', '--border': '#e2e8f0', '--card-border': '#e2e8f0',
+        '--foreground': '#0f172a', '--muted-foreground': '#475569', '--secondary': '#f1f5f9',
+        '--primary': '#0284c7', '--primary-foreground': '#ffffff', '--success': '#16a34a', '--warning': '#d97706', '--error': '#dc2626',
+        '--chart-1': '#0284c7', '--chart-2': '#d97706', '--chart-3': '#16a34a', '--chart-4': '#7c3aed', '--chart-5': '#db2777'
+      };
+      Object.entries(tokens).forEach(([k, v]) => document.documentElement.style.setProperty(k, v));
+    }
+
+    const DATA = JSON.parse(document.getElementById('eval-data').textContent);
+    const state = { scope: 'fair_10gw', tab: 'overview', scatterModel: 'm5', playerSort: 'full_actual', playerDir: -1 };
+
+    const cv = (name, fb) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb;
+    const colors = () => ({
+      fg: cv('--foreground', '#e2e8f0'),
+      muted: cv('--muted-foreground', '#94a3b8'),
+      border: cv('--border', '#334155'),
+      card: cv('--card', '#1e293b'),
+      bg: cv('--background', '#0f172a'),
+      primary: cv('--primary', '#38bdf8'),
+      success: cv('--success', '#22c55e'),
+      warning: cv('--warning', '#f59e0b'),
+      error: cv('--error', '#ef4444'),
+      c1: cv('--chart-1', '#38bdf8'),
+      c2: cv('--chart-2', '#f59e0b'),
+      c3: cv('--chart-3', '#22c55e'),
+      c4: cv('--chart-4', '#a855f7'),
+      c5: cv('--chart-5', '#ec4899'),
+    });
+
+    const MODEL_COLORS = (c) => ({
+      FPL_ep_next: c.c2,
+      M5_ensemble: c.c1,
+      M2_decomposed: c.c3,
+      M3_direct: c.c4,
+      M4_hurdle: c.c5,
+    });
+
+    const tip = document.getElementById('svg-tooltip');
+    function showTip(evt, html) {
+      tip.innerHTML = html;
+      tip.style.display = 'block';
+      const x = Math.min(window.innerWidth - 295, evt.clientX + 14);
+      const y = Math.min(window.innerHeight - 140, evt.clientY + 14);
+      tip.style.left = Math.max(8, x) + 'px';
+      tip.style.top = Math.max(8, y) + 'px';
+    }
+    function hideTip() { tip.style.display = 'none'; }
+
+    function fmt(v, d=4) {
+      if (v === null || v === undefined || Number.isNaN(v)) return '—';
+      return Number(v).toFixed(d);
+    }
+
+    function esc(s) {
+      return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+
+    document.getElementById('meta-version').textContent = DATA.meta.ensemble_model_version;
+
+    // Controls
+    function updateScopeButtons() {
+      const fairBtn = document.getElementById('scope-fair');
+      const fullBtn = document.getElementById('scope-full');
+      const activeCls = 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-sm';
+      const idleCls = 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]';
+      fairBtn.className = 'px-3 py-1.5 rounded-md text-xs font-medium transition ' + (state.scope === 'fair_10gw' ? activeCls : idleCls);
+      fullBtn.className = 'px-3 py-1.5 rounded-md text-xs font-medium transition ' + (state.scope === 'full_38gw' ? activeCls : idleCls);
+      const s = DATA.scopes[state.scope];
+      document.getElementById('scope-badge').textContent = s.label + ' · n=' + s.n.toLocaleString('vi-VN');
+    }
+
+    document.getElementById('scope-fair').onclick = () => { state.scope = 'fair_10gw'; renderAll(); };
+    document.getElementById('scope-full').onclick = () => { state.scope = 'full_38gw'; renderAll(); };
+
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.onclick = () => {
+        state.tab = btn.dataset.tab;
+        renderTabs();
+        renderActiveTab();
+      };
+    });
+
+    function renderTabs() {
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        const active = btn.dataset.tab === state.tab;
+        btn.className = 'tab-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ' +
+          (active ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]');
+      });
+      document.querySelectorAll('.tab-panel').forEach(p => {
+        p.classList.toggle('hidden', p.id !== 'tab-' + state.tab);
+      });
+    }
+
+    function renderKPIs() {
+      const s = DATA.scopes[state.scope];
+      const m5 = s.models.M5_ensemble;
+      const ep = s.models.FPL_ep_next;
+      const kpis = [
+        { title: 'MAE (Sai số tuyệt đối TB)', m5: m5.mae, ep: ep ? ep.mae : null, d: 4, lowerBetter: true },
+        { title: 'RMSE (Căn sai số bình phương TB)', m5: m5.rmse, ep: ep ? ep.rmse : null, d: 4, lowerBetter: true },
+        { title: 'Pearson r (Tương quan tuyến tính)', m5: m5.pearson_r, ep: ep ? ep.pearson_r : null, d: 4, lowerBetter: false },
+        { title: 'Spearman ρ (Tương quan xếp hạng)', m5: m5.spearman_r, ep: ep ? ep.spearman_r : null, d: 4, lowerBetter: false },
+        { title: 'Top-11 TB / Gameweek', m5: m5.top11_avg_pts, ep: ep ? ep.top11_avg_pts : null, d: 2, lowerBetter: false, unit: ' pts' },
+        { title: 'Captain Top-1 TB / Gameweek', m5: m5.captain_top1_avg_pts, ep: ep ? ep.captain_top1_avg_pts : null, d: 2, lowerBetter: false, unit: ' pts' },
+      ];
+      document.getElementById('kpi-grid').innerHTML = kpis.map(k => {
+        const hasEp = k.ep !== null && k.ep !== undefined;
+        let deltaHtml = '<span class="text-xs text-[var(--muted-foreground)]">Không có ep_next đủ vòng</span>';
+        if (hasEp) {
+          const diff = k.m5 - k.ep;
+          const pct = k.ep !== 0 ? ((k.m5 - k.ep) / Math.abs(k.ep)) * 100 : 0;
+          const good = k.lowerBetter ? diff < 0 : diff > 0;
+          const color = good ? 'text-[var(--success)]' : 'text-[var(--error)]';
+          const sign = diff > 0 ? '+' : '';
+          deltaHtml = `<span class="${color} font-semibold tabular-nums">${sign}${diff.toFixed(k.d)}${k.unit || ''} (${sign}${pct.toFixed(1)}%)</span> <span class="text-[var(--muted-foreground)]">so với ep_next (${k.ep.toFixed(k.d)}${k.unit || ''})</span>`;
+        }
+        return `<div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1.5">
+          <div class="text-xs text-[var(--muted-foreground)]">${k.title}</div>
+          <div class="text-2xl font-bold tabular-nums text-[var(--foreground)]">${k.m5.toFixed(k.d)}${k.unit || ''}</div>
+          <div class="text-xs">${deltaHtml}</div>
+        </div>`;
+      }).join('');
+    }
+
+    function renderOverview() {
+      renderKPIs();
+      const s = DATA.scopes[state.scope];
+      const metric = document.getElementById('overview-metric').value;
+      const c = colors();
+      const mc = MODEL_COLORS(c);
+      const order = ['FPL_ep_next', 'M5_ensemble', 'M2_decomposed', 'M3_direct', 'M4_hurdle'];
+      const items = order.filter(k => s.models[k]).map(k => ({ key: k, ...s.models[k], color: mc[k] }));
+
+      const W = 760, H = 260, pad = { l: 64, r: 24, t: 24, b: 46 };
+      const vals = items.map(it => it[metric] ?? 0);
+      const maxV = Math.max(...vals, 0.1) * 1.15;
+      const plotW = W - pad.l - pad.r, plotH = H - pad.t - pad.b;
+      const bw = Math.min(82, (plotW / items.length) * 0.56);
+      const step = plotW / items.length;
+      const dec = (metric === 'top11_avg_pts' || metric === 'captain_top1_avg_pts') ? 2 : 4;
+
+      let grid = '';
+      for (let i = 0; i <= 4; i++) {
+        const yv = (maxV / 4) * i;
+        const y = pad.t + plotH - (yv / maxV) * plotH;
+        grid += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="${c.border}" stroke-dasharray="3 3" />`;
+        grid += `<text x="${pad.l - 8}" y="${y + 4}" text-anchor="end" fill="${c.muted}" font-size="12">${yv.toFixed(dec === 2 ? 1 : 2)}</text>`;
+      }
+
+      const bars = items.map((it, idx) => {
+        const val = it[metric] ?? 0;
+        const cx = pad.l + step * (idx + 0.5);
+        const h = (val / maxV) * plotH;
+        const y = pad.t + plotH - h;
+        const note = (state.scope === 'full_38gw' && it.key === 'FPL_ep_next') ? ' (n=28.496, 27 GW=0)' : '';
+        return `<g class="bar-item" data-tip="<strong>${esc(it.label)}</strong>${note}<br/>Giá trị: ${val.toFixed(dec)}<br/>n=${it.n.toLocaleString('vi-VN')}">
+          <rect x="${cx - bw / 2}" y="${y}" width="${bw}" height="${h}" rx="6" fill="${it.color}" opacity="0.92" />
+          <text x="${cx}" y="${y - 6}" text-anchor="middle" fill="${c.fg}" font-size="12" font-weight="600">${val.toFixed(dec)}</text>
+          <text x="${cx}" y="${H - 16}" text-anchor="middle" fill="${c.muted}" font-size="12">${esc(it.label.replace(' (shifted)', ''))}</text>
+        </g>`;
+      }).join('');
+
+      const wrap = document.getElementById('overview-bar-svg');
+      wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="w-full min-w-[540px] h-auto">${grid}${bars}</svg>`;
+      wrap.querySelectorAll('.bar-item').forEach(el => {
+        el.addEventListener('mousemove', e => showTip(e, el.dataset.tip));
+        el.addEventListener('mouseleave', hideTip);
+      });
+
+      const cols = ['Mô hình', 'n', 'MAE', 'RMSE', 'Pearson r', 'Spearman ρ', 'Bias', 'GW1–5 MAE', 'Top-11', 'Captain'];
+      const thead = '<thead><tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">' +
+        cols.map((col, i) => `<th class="py-2 px-2.5 ${i ? 'text-right' : ''}">${col}</th>`).join('') + '</tr></thead>';
+      const tbody = '<tbody>' + items.map(it => `<tr class="border-b border-[var(--border)]/60 hover:bg-[var(--secondary)]/40">
+        <td class="py-2 px-2.5 font-medium flex items-center gap-2"><span class="inline-block w-2.5 h-2.5 rounded-full" style="background:${it.color}"></span>${esc(it.label)}</td>
+        <td class="py-2 px-2.5 text-right tabular-nums">${it.n.toLocaleString('vi-VN')}</td>
+        <td class="py-2 px-2.5 text-right tabular-nums">${fmt(it.mae)}</td>
+        <td class="py-2 px-2.5 text-right tabular-nums">${fmt(it.rmse)}</td>
+        <td class="py-2 px-2.5 text-right tabular-nums">${fmt(it.pearson_r)}</td>
+        <td class="py-2 px-2.5 text-right tabular-nums">${fmt(it.spearman_r)}</td>
+        <td class="py-2 px-2.5 text-right tabular-nums">${fmt(it.bias)}</td>
+        <td class="py-2 px-2.5 text-right tabular-nums">${fmt(it.gw1_5_mae)}</td>
+        <td class="py-2 px-2.5 text-right tabular-nums font-semibold">${fmt(it.top11_avg_pts, 2)}</td>
+        <td class="py-2 px-2.5 text-right tabular-nums font-semibold">${fmt(it.captain_top1_avg_pts, 2)}</td>
+      </tr>`).join('') + '</tbody>';
+      document.getElementById('overview-table').innerHTML = thead + tbody;
+    }
+
+    function renderTimeline() {
+      const metric = document.getElementById('timeline-metric').value;
+      const c = colors();
+      const rows = DATA.gw_timeline;
+      let cumM5 = 0, cumEp = 0;
+      const series = rows.map(r => {
+        if (r.ep_valid) {
+          cumM5 += (r.m5_top11 || 0) * 11;
+          cumEp += (r.ep_top11 || 0) * 11;
+        }
+        return {
+          ...r,
+          m5_val: metric === 'cum_top11' ? (r.ep_valid ? cumM5 : null) : r['m5_' + metric],
+          ep_val: metric === 'cum_top11' ? (r.ep_valid ? cumEp : null) : r['ep_' + metric],
+        };
+      });
+
+      const allVals = series.flatMap(s => [s.m5_val, s.ep_val]).filter(v => v !== null && v !== undefined);
+      const minV = Math.min(...allVals, 0);
+      const maxV = Math.max(...allVals, 1) * 1.1;
+      const W = 880, H = 310, pad = { l: 58, r: 24, t: 28, b: 42 };
+      const plotW = W - pad.l - pad.r, plotH = H - pad.t - pad.b;
+      const xAt = gw => pad.l + ((gw - 1) / 37) * plotW;
+      const yAt = v => pad.t + plotH - ((v - minV) / (maxV - minV || 1)) * plotH;
+
+      let bgBands = '';
+      const colW = plotW / 37;
+      series.forEach(s => {
+        if (!s.ep_valid) {
+          const x = xAt(s.gw) - colW / 2;
+          bgBands += `<rect x="${Math.max(pad.l, x)}" y="${pad.t}" width="${colW}" height="${plotH}" fill="${c.muted}" opacity="0.08" />`;
+        }
+      });
+
+      let grid = '';
+      for (let i = 0; i <= 4; i++) {
+        const v = minV + ((maxV - minV) / 4) * i;
+        const y = yAt(v);
+        grid += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="${c.border}" stroke-dasharray="3 3" />`;
+        grid += `<text x="${pad.l - 8}" y="${y + 4}" text-anchor="end" fill="${c.muted}" font-size="12">${v.toFixed(metric === 'cum_top11' ? 0 : 2)}</text>`;
+      }
+      [1, 5, 10, 15, 20, 25, 30, 35, 38].forEach(gw => {
+        grid += `<text x="${xAt(gw)}" y="${H - 14}" text-anchor="middle" fill="${c.muted}" font-size="12">GW${gw}</text>`;
+      });
+
+      const m5Pts = series.filter(s => s.m5_val !== null).map(s => `${xAt(s.gw).toFixed(1)},${yAt(s.m5_val).toFixed(1)}`).join(' ');
+      const epSegs = [];
+      let curSeg = [];
+      series.forEach(s => {
+        if (s.ep_val !== null) {
+          curSeg.push(`${xAt(s.gw).toFixed(1)},${yAt(s.ep_val).toFixed(1)}`);
+        } else if (curSeg.length) {
+          epSegs.push(curSeg);
+          curSeg = [];
+        }
+      });
+      if (curSeg.length) epSegs.push(curSeg);
+      const epLines = epSegs.filter(seg => seg.length >= 2).map(seg =>
+        `<polyline fill="none" stroke="${c.c2}" stroke-width="2.2" stroke-dasharray="4 3" points="${seg.join(' ')}" />`
+      ).join('');
+
+      const dots = series.map(s => {
+        const tipHtml = `<strong>GW ${s.gw}</strong> (n=${s.n})${s.ep_valid ? ' · Có ep_next' : ' · Thiếu ep_next'}<br/>` +
+          `M5: <strong>${fmt(s.m5_val, metric === 'cum_top11' ? 1 : 3)}</strong> | Cap: ${esc(s.m5_cap_name)} (${s.m5_cap_pts} pts)<br/>` +
+          (s.ep_valid ? `ep_next: <strong>${fmt(s.ep_val, metric === 'cum_top11' ? 1 : 3)}</strong> | Cap: ${esc(s.ep_cap_name)} (${s.ep_cap_pts} pts)` : 'ep_next: <em>Không khả dụng</em>');
+        const cM5 = s.m5_val !== null ? `<circle cx="${xAt(s.gw)}" cy="${yAt(s.m5_val)}" r="${s.ep_valid ? 4.2 : 2.8}" fill="${c.c1}" />` : '';
+        const cEp = s.ep_val !== null ? `<circle cx="${xAt(s.gw)}" cy="${yAt(s.ep_val)}" r="4.5" fill="${c.c2}" />` : '';
+        return `<g class="gw-pt" data-tip="${esc(tipHtml).replace(/"/g, '&quot;')}">${cM5}${cEp}<rect x="${xAt(s.gw) - colW/2}" y="${pad.t}" width="${colW}" height="${plotH}" fill="transparent" /></g>`;
+      }).join('');
+
+      const legend = `<g transform="translate(${pad.l}, 14)">
+        <circle cx="0" cy="-4" r="5" fill="${c.c1}" /><text x="10" y="0" fill="${c.fg}" font-size="12">M5 Ensemble</text>
+        <circle cx="120" cy="-4" r="5" fill="${c.c2}" /><text x="130" y="0" fill="${c.fg}" font-size="12">FPL ep_next (10 GW hợp lệ)</text>
+      </g>`;
+
+      const wrap = document.getElementById('timeline-svg');
+      wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="w-full min-w-[660px] h-auto">${bgBands}${grid}
+        <polyline fill="none" stroke="${c.c1}" stroke-width="2.2" points="${m5Pts}" />
+        ${epLines}
+        ${dots}${legend}</svg>`;
+      wrap.querySelectorAll('.gw-pt').forEach(el => {
+        el.addEventListener('mousemove', e => showTip(e, el.dataset.tip.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&')));
+        el.addEventListener('mouseleave', hideTip);
+      });
+
+      const validRows = rows.filter(r => r.ep_valid);
+      const cols = ['GW', 'Số dòng', 'M5 MAE', 'ep_next MAE', 'M5 r', 'ep_next r', 'M5 Top-11', 'ep_next Top-11', 'Captain M5', 'Captain ep_next'];
+      document.getElementById('timeline-table').innerHTML =
+        '<thead><tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">' +
+        cols.map((col, i) => `<th class="py-2 px-2 ${i > 0 && i < 8 ? 'text-right' : ''}">${col}</th>`).join('') +
+        '</tr></thead><tbody>' +
+        validRows.map(r => `<tr class="border-b border-[var(--border)]/60 hover:bg-[var(--secondary)]/40">
+          <td class="py-2 px-2 font-semibold">GW ${r.gw}</td>
+          <td class="py-2 px-2 text-right tabular-nums">${r.n}</td>
+          <td class="py-2 px-2 text-right tabular-nums text-[var(--success)] font-medium">${fmt(r.m5_mae)}</td>
+          <td class="py-2 px-2 text-right tabular-nums">${fmt(r.ep_mae)}</td>
+          <td class="py-2 px-2 text-right tabular-nums">${fmt(r.m5_r)}</td>
+          <td class="py-2 px-2 text-right tabular-nums">${fmt(r.ep_r)}</td>
+          <td class="py-2 px-2 text-right tabular-nums font-medium">${fmt(r.m5_top11, 2)}</td>
+          <td class="py-2 px-2 text-right tabular-nums">${fmt(r.ep_top11, 2)}</td>
+          <td class="py-2 px-2">${esc(r.m5_cap_name)} <span class="font-mono text-[var(--primary)]">(${r.m5_cap_pts})</span></td>
+          <td class="py-2 px-2">${esc(r.ep_cap_name)} <span class="font-mono text-[var(--warning)]">(${r.ep_cap_pts})</span></td>
+        </tr>`).join('') + '</tbody>';
+    }
+
+    function renderCalibration() {
+      const s = DATA.scopes[state.scope];
+      const c = colors();
+      // 1. Calibration curve
+      const m5b = s.calibration.M5_ensemble || [];
+      const epb = s.calibration.FPL_ep_next || [];
+      const maxAxis = Math.max(...m5b.map(d => Math.max(d.pred_mean, d.actual_mean)), ...epb.map(d => Math.max(d.pred_mean, d.actual_mean)), 8) * 1.08;
+      const W = 480, H = 310, pad = { l: 50, r: 22, t: 28, b: 42 };
+      const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+      const x = v => pad.l + (v / maxAxis) * pw;
+      const y = v => pad.t + ph - (v / maxAxis) * ph;
+
+      let grid = '';
+      for (let i = 0; i <= 4; i++) {
+        const v = (maxAxis / 4) * i;
+        grid += `<line x1="${pad.l}" y1="${y(v)}" x2="${W - pad.r}" y2="${y(v)}" stroke="${c.border}" stroke-dasharray="3 3" />`;
+        grid += `<text x="${pad.l - 8}" y="${y(v) + 4}" text-anchor="end" fill="${c.muted}" font-size="12">${v.toFixed(1)}</text>`;
+        grid += `<text x="${x(v)}" y="${H - 14}" text-anchor="middle" fill="${c.muted}" font-size="12">${v.toFixed(1)}</text>`;
+      }
+      const diag = `<line x1="${x(0)}" y1="${y(0)}" x2="${x(maxAxis)}" y2="${y(maxAxis)}" stroke="${c.muted}" stroke-dasharray="5 4" stroke-width="1.5" />`;
+      const drawSeries = (bins, col, name) => {
+        if (!bins.length) return '';
+        const pts = bins.map(b => `${x(b.pred_mean).toFixed(1)},${y(b.actual_mean).toFixed(1)}`).join(' ');
+        const circles = bins.map(b => `<circle class="cal-pt" cx="${x(b.pred_mean)}" cy="${y(b.actual_mean)}" r="4.5" fill="${col}" data-tip="<strong>${name}</strong> (${b.label})<br/>Dự báo TB: ${b.pred_mean}<br/>Thực tế TB: ${b.actual_mean} ± ${b.se}<br/>n=${b.n}" />`).join('');
+        return `<polyline fill="none" stroke="${col}" stroke-width="2.2" points="${pts}" />${circles}`;
+      };
+      const calWrap = document.getElementById('calib-svg');
+      calWrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto">${grid}${diag}${drawSeries(epb, c.c2, 'FPL ep_next')}${drawSeries(m5b, c.c1, 'M5 Ensemble')}
+        <g transform="translate(${pad.l}, 14)">
+          <circle cx="0" cy="-4" r="5" fill="${c.c1}" /><text x="10" y="0" fill="${c.fg}" font-size="12">M5 Ensemble</text>
+          <circle cx="120" cy="-4" r="5" fill="${c.c2}" /><text x="130" y="0" fill="${c.fg}" font-size="12">FPL ep_next</text>
+        </g></svg>`;
+      calWrap.querySelectorAll('.cal-pt').forEach(el => {
+        el.addEventListener('mousemove', e => showTip(e, el.dataset.tip));
+        el.addEventListener('mouseleave', hideTip);
+      });
+
+      // 2. Residual histogram
+      const hM5 = s.error_histogram.M5_ensemble || [];
+      const hEp = s.error_histogram.FPL_ep_next || [];
+      const maxPct = Math.max(...hM5.map(b => b.pct), ...hEp.map(b => b.pct), 10) * 1.15;
+      const bw = pw / (hM5.length || 1);
+      let hGrid = '';
+      for (let i = 0; i <= 4; i++) {
+        const p = (maxPct / 4) * i;
+        const yy = pad.t + ph - (p / maxPct) * ph;
+        hGrid += `<line x1="${pad.l}" y1="${yy}" x2="${W - pad.r}" y2="${yy}" stroke="${c.border}" stroke-dasharray="3 3" />`;
+        hGrid += `<text x="${pad.l - 8}" y="${yy + 4}" text-anchor="end" fill="${c.muted}" font-size="12">${p.toFixed(0)}%</text>`;
+      }
+      const hBars = hM5.map((b, i) => {
+        const x0 = pad.l + i * bw;
+        const h1 = (b.pct / maxPct) * ph;
+        const epBin = hEp[i];
+        const h2 = epBin ? (epBin.pct / maxPct) * ph : 0;
+        const tipText = `<strong>Sai số ${b.label}</strong><br/>M5: ${b.pct}% (${b.count})` + (epBin ? `<br/>ep_next: ${epBin.pct}% (${epBin.count})` : '');
+        return `<g class="hist-pt" data-tip="${tipText}">
+          <rect x="${x0 + 2}" y="${pad.t + ph - h1}" width="${Math.max(2, bw * 0.45)}" height="${h1}" fill="${c.c1}" opacity="0.88" rx="2" />
+          ${epBin ? `<rect x="${x0 + 2 + bw * 0.45}" y="${pad.t + ph - h2}" width="${Math.max(2, bw * 0.45)}" height="${h2}" fill="${c.c2}" opacity="0.78" rx="2" />` : ''}
+          ${i % 2 === 0 ? `<text x="${x0 + bw / 2}" y="${H - 14}" text-anchor="middle" fill="${c.muted}" font-size="12">${b.label}</text>` : ''}
+        </g>`;
+      }).join('');
+      const histWrap = document.getElementById('hist-svg');
+      histWrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto">${hGrid}${hBars}
+        <g transform="translate(${pad.l}, 14)">
+          <rect x="0" y="-9" width="10" height="10" rx="2" fill="${c.c1}" /><text x="14" y="0" fill="${c.fg}" font-size="12">M5 Ensemble</text>
+          <rect x="120" y="-9" width="10" height="10" rx="2" fill="${c.c2}" /><text x="134" y="0" fill="${c.fg}" font-size="12">FPL ep_next</text>
+        </g></svg>`;
+      histWrap.querySelectorAll('.hist-pt').forEach(el => {
+        el.addEventListener('mousemove', e => showTip(e, el.dataset.tip));
+        el.addEventListener('mouseleave', hideTip);
+      });
+
+      // 3. Haul classifiers
+      const hc = DATA.haul_classifiers;
+      const hKeys = [
+        { key: 'haul_5', color: c.c3 },
+        { key: 'haul_8', color: c.c1 },
+        { key: 'haul_10', color: c.c4 },
+      ];
+      document.getElementById('haul-cards').innerHTML = hKeys.map(({ key, color }) => {
+        const d = hc[key];
+        return `<div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-3.5 space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold" style="color:${color}">${d.label}</span>
+            <span class="text-xs text-[var(--muted-foreground)]">Tỷ lệ nền: ${(d.positive_rate * 100).toFixed(2)}%</span>
+          </div>
+          <div class="grid grid-cols-3 gap-2 text-xs pt-1">
+            <div><div class="text-[var(--muted-foreground)]">ROC-AUC</div><div class="font-bold tabular-nums">${fmt(d.roc_auc)}</div></div>
+            <div><div class="text-[var(--muted-foreground)]">Top-5 Hit</div><div class="font-bold tabular-nums">${(d.top5_haul_hit_rate * 100).toFixed(1)}%</div></div>
+            <div><div class="text-[var(--muted-foreground)]">Cap TB</div><div class="font-bold tabular-nums">${fmt(d.captain_top1_avg_pts, 2)} pts</div></div>
+          </div>
+        </div>`;
+      }).join('');
+
+      // Haul reliability curve
+      const HW = 760, HH = 250, hp = { l: 54, r: 24, t: 26, b: 40 };
+      const hpw = HW - hp.l - hp.r, hph = HH - hp.t - hp.b;
+      const hx = v => hp.l + v * hpw;
+      const hy = v => hp.t + hph - v * hph;
+      let hclGrid = '';
+      for (let i = 0; i <= 4; i++) {
+        const v = i * 0.25;
+        hclGrid += `<line x1="${hp.l}" y1="${hy(v)}" x2="${HW - hp.r}" y2="${hy(v)}" stroke="${c.border}" stroke-dasharray="3 3" />`;
+        hclGrid += `<text x="${hp.l - 8}" y="${hy(v) + 4}" text-anchor="end" fill="${c.muted}" font-size="12">${(v*100).toFixed(0)}%</text>`;
+        hclGrid += `<text x="${hx(v)}" y="${HH - 12}" text-anchor="middle" fill="${c.muted}" font-size="12">${(v*100).toFixed(0)}%</text>`;
+      }
+      hclGrid += `<line x1="${hx(0)}" y1="${hy(0)}" x2="${hx(1)}" y2="${hy(1)}" stroke="${c.muted}" stroke-dasharray="5 4" />`;
+      const hLines = hKeys.map(({ key, color }) => {
+        const cal = hc[key].calibration || [];
+        const pts = cal.map(b => `${hx(b.predicted).toFixed(1)},${hy(b.observed).toFixed(1)}`).join(' ');
+        const cs = cal.map(b => `<circle class="hc-pt" cx="${hx(b.predicted)}" cy="${hy(b.observed)}" r="4" fill="${color}" data-tip="<strong>${hc[key].label}</strong><br/>Xác suất dự báo: ${(b.predicted*100).toFixed(1)}%<br/>Tỷ lệ thực tế: ${(b.observed*100).toFixed(1)}%<br/>n=${b.rows}" />`).join('');
+        return `<polyline fill="none" stroke="${color}" stroke-width="2" points="${pts}" />${cs}`;
+      }).join('');
+      const hcWrap = document.getElementById('haul-calib-svg');
+      hcWrap.innerHTML = `<svg viewBox="0 0 ${HW} ${HH}" class="w-full min-w-[520px] h-auto">${hclGrid}${hLines}</svg>`;
+      hcWrap.querySelectorAll('.hc-pt').forEach(el => {
+        el.addEventListener('mousemove', e => showTip(e, el.dataset.tip));
+        el.addEventListener('mouseleave', hideTip);
+      });
+    }
+
+    function renderSegmentBlock(groups, metric, svgId, tableId) {
+      const c = colors();
+      const W = 480, H = 240, pad = { l: 54, r: 18, t: 28, b: 36 };
+      const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+      const vals = groups.flatMap(g => ['M5_ensemble', 'FPL_ep_next'].map(k => g.models[k]?.[metric]).filter(v => v !== undefined && v !== null));
+      const minV = metric === 'bias' ? Math.min(...vals, -0.5) * 1.15 : 0;
+      const maxV = metric === 'bias' ? Math.max(...vals, 0.5) * 1.15 : Math.max(...vals, 0.1) * 1.15;
+      const yAt = v => pad.t + ph - ((v - minV) / (maxV - minV || 1)) * ph;
+      const zeroY = yAt(0);
+
+      let grid = `<line x1="${pad.l}" y1="${zeroY}" x2="${W - pad.r}" y2="${zeroY}" stroke="${c.muted}" stroke-width="1.2" />`;
+      for (let i = 0; i <= 4; i++) {
+        const v = minV + ((maxV - minV) / 4) * i;
+        grid += `<line x1="${pad.l}" y1="${yAt(v)}" x2="${W - pad.r}" y2="${yAt(v)}" stroke="${c.border}" stroke-dasharray="3 3" />`;
+        grid += `<text x="${pad.l - 6}" y="${yAt(v) + 4}" text-anchor="end" fill="${c.muted}" font-size="12">${v.toFixed(2)}</text>`;
+      }
+
+      const step = pw / groups.length;
+      const bars = groups.map((g, idx) => {
+        const cx = pad.l + step * (idx + 0.5);
+        const m5 = g.models.M5_ensemble?.[metric];
+        const ep = g.models.FPL_ep_next?.[metric];
+        const bw = Math.min(28, step * 0.34);
+        const bar = (val, x0, col, label) => {
+          if (val === null || val === undefined) return '';
+          const y0 = Math.min(zeroY, yAt(val));
+          const h = Math.max(2, Math.abs(yAt(val) - zeroY));
+          return `<rect class="seg-pt" x="${x0}" y="${y0}" width="${bw}" height="${h}" rx="3" fill="${col}" data-tip="<strong>${g.group} · ${label}</strong><br/>${metric}: ${val.toFixed(4)}<br/>n=${g.n}" />`;
+        };
+        return bar(m5, ep !== undefined ? cx - bw - 2 : cx - bw / 2, c.c1, 'M5') +
+               bar(ep, cx + 2, c.c2, 'ep_next') +
+               `<text x="${cx}" y="${H - 12}" text-anchor="middle" fill="${c.muted}" font-size="12">${g.group}</text>`;
+      }).join('');
+
+      const wrap = document.getElementById(svgId);
+      wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto">${grid}${bars}
+        <g transform="translate(${pad.l}, 14)">
+          <rect x="0" y="-9" width="10" height="10" rx="2" fill="${c.c1}" /><text x="14" y="0" fill="${c.fg}" font-size="12">M5 Ensemble</text>
+          <rect x="120" y="-9" width="10" height="10" rx="2" fill="${c.c2}" /><text x="134" y="0" fill="${c.fg}" font-size="12">FPL ep_next</text>
+        </g></svg>`;
+      wrap.querySelectorAll('.seg-pt').forEach(el => {
+        el.addEventListener('mousemove', e => showTip(e, el.dataset.tip));
+        el.addEventListener('mouseleave', hideTip);
+      });
+
+      const hasEp = groups.some(g => g.models.FPL_ep_next);
+      document.getElementById(tableId).innerHTML =
+        '<thead><tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">' +
+        '<th class="py-1.5 px-2">Nhóm</th><th class="py-1.5 px-2 text-right">n</th><th class="py-1.5 px-2 text-right">Thực tế TB</th>' +
+        '<th class="py-1.5 px-2 text-right">M5 MAE</th>' + (hasEp ? '<th class="py-1.5 px-2 text-right">ep MAE</th>' : '') +
+        '<th class="py-1.5 px-2 text-right">M5 Bias</th>' + (hasEp ? '<th class="py-1.5 px-2 text-right">ep Bias</th>' : '') +
+        '</tr></thead><tbody>' +
+        groups.map(g => `<tr class="border-b border-[var(--border)]/60">
+          <td class="py-1.5 px-2 font-semibold">${g.group}</td>
+          <td class="py-1.5 px-2 text-right tabular-nums">${g.n.toLocaleString('vi-VN')}</td>
+          <td class="py-1.5 px-2 text-right tabular-nums">${fmt(g.actual_mean, 3)}</td>
+          <td class="py-1.5 px-2 text-right tabular-nums text-[var(--primary)]">${fmt(g.models.M5_ensemble?.mae)}</td>
+          ${hasEp ? `<td class="py-1.5 px-2 text-right tabular-nums">${fmt(g.models.FPL_ep_next?.mae)}</td>` : ''}
+          <td class="py-1.5 px-2 text-right tabular-nums">${fmt(g.models.M5_ensemble?.bias)}</td>
+          ${hasEp ? `<td class="py-1.5 px-2 text-right tabular-nums">${fmt(g.models.FPL_ep_next?.bias)}</td>` : ''}
+        </tr>`).join('') + '</tbody>';
+    }
+
+    function renderSegments() {
+      const s = DATA.scopes[state.scope];
+      renderSegmentBlock(s.by_position, document.getElementById('pos-metric').value, 'pos-svg', 'pos-table');
+      renderSegmentBlock(s.by_price, document.getElementById('price-metric').value, 'price-svg', 'price-table');
+    }
+
+    function renderPlayers() {
+      const c = colors();
+      const posColor = { GK: c.c2, DEF: c.c3, MID: c.c1, FWD: c.c5 };
+      const mBtn = document.getElementById('scatter-m5');
+      const eBtn = document.getElementById('scatter-ep');
+      const act = 'bg-[var(--primary)] text-[var(--primary-foreground)]';
+      const idl = 'text-[var(--muted-foreground)]';
+      mBtn.className = 'px-3 py-1 rounded text-xs font-medium ' + (state.scatterModel === 'm5' ? act : idl);
+      eBtn.className = 'px-3 py-1 rounded text-xs font-medium ' + (state.scatterModel === 'ep' ? act : idl);
+
+      const pts = DATA.players.scatter_sample;
+      const key = state.scatterModel;
+      const maxX = Math.max(...pts.map(p => p[key] || 0), 10) * 1.05;
+      const maxY = Math.max(...pts.map(p => p.actual), 16) * 1.06;
+      const W = 760, H = 290, pad = { l: 50, r: 24, t: 26, b: 40 };
+      const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+      const x = v => pad.l + (Math.max(0, v) / maxX) * pw;
+      const y = v => pad.t + ph - (Math.max(-2, v) / (maxY + 2)) * ph;
+
+      let grid = '';
+      for (let i = 0; i <= 4; i++) {
+        const xv = (maxX / 4) * i;
+        const yv = (maxY / 4) * i;
+        grid += `<line x1="${pad.l}" y1="${y(yv)}" x2="${W - pad.r}" y2="${y(yv)}" stroke="${c.border}" stroke-dasharray="3 3" />`;
+        grid += `<text x="${pad.l - 8}" y="${y(yv) + 4}" text-anchor="end" fill="${c.muted}" font-size="12">${yv.toFixed(0)}</text>`;
+        grid += `<text x="${x(xv)}" y="${H - 12}" text-anchor="middle" fill="${c.muted}" font-size="12">${xv.toFixed(1)}</text>`;
+      }
+      const diagMax = Math.min(maxX, maxY);
+      grid += `<line x1="${x(0)}" y1="${y(0)}" x2="${x(diagMax)}" y2="${y(diagMax)}" stroke="${c.muted}" stroke-dasharray="5 4" />`;
+
+      const circles = pts.map(p => `<circle class="sc-pt" cx="${x(p[key])}" cy="${y(p.actual)}" r="4" fill="${posColor[p.pos] || c.c1}" opacity="0.78" data-tip="<strong>${esc(p.name)}</strong> (${p.pos}, GW${p.gw} vs ${esc(p.opp)})<br/>Thực tế: <strong>${p.actual} pts</strong><br/>M5: ${p.m5} | ep_next: ${p.ep}" />`).join('');
+      const scWrap = document.getElementById('scatter-svg');
+      scWrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="w-full min-w-[520px] h-auto">${grid}${circles}
+        <g transform="translate(${pad.l}, 14)">
+          <circle cx="0" cy="-4" r="5" fill="${posColor.GK}" /><text x="10" y="0" fill="${c.fg}" font-size="12">GK</text>
+          <circle cx="55" cy="-4" r="5" fill="${posColor.DEF}" /><text x="65" y="0" fill="${c.fg}" font-size="12">DEF</text>
+          <circle cx="115" cy="-4" r="5" fill="${posColor.MID}" /><text x="125" y="0" fill="${c.fg}" font-size="12">MID</text>
+          <circle cx="175" cy="-4" r="5" fill="${posColor.FWD}" /><text x="185" y="0" fill="${c.fg}" font-size="12">FWD</text>
+        </g></svg>`;
+      scWrap.querySelectorAll('.sc-pt').forEach(el => {
+        el.addEventListener('mousemove', e => showTip(e, el.dataset.tip));
+        el.addEventListener('mouseleave', hideTip);
+      });
+
+      const renderCases = (rows, tableId) => {
+        document.getElementById(tableId).innerHTML =
+          '<thead><tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">' +
+          '<th class="py-1.5 px-2">GW</th><th class="py-1.5 px-2">Cầu thủ</th><th class="py-1.5 px-2 text-right">Thực tế</th><th class="py-1.5 px-2 text-right">M5</th><th class="py-1.5 px-2 text-right">ep_next</th><th class="py-1.5 px-2 text-right">Lợi thế M5</th></tr></thead><tbody>' +
+          rows.map(r => `<tr class="border-b border-[var(--border)]/60">
+            <td class="py-1.5 px-2">GW${r.gw}</td>
+            <td class="py-1.5 px-2 font-medium">${esc(r.name)} <span class="text-[var(--muted-foreground)]">(${r.pos}, vs ${esc(r.opp)})</span></td>
+            <td class="py-1.5 px-2 text-right font-bold tabular-nums">${r.actual}</td>
+            <td class="py-1.5 px-2 text-right tabular-nums text-[var(--primary)]">${fmt(r.m5, 2)}</td>
+            <td class="py-1.5 px-2 text-right tabular-nums">${fmt(r.ep, 2)}</td>
+            <td class="py-1.5 px-2 text-right tabular-nums font-semibold ${r.gain >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'}">${r.gain >= 0 ? '+' : ''}${fmt(r.gain, 2)}</td>
+          </tr>`).join('') + '</tbody>';
+      };
+      renderCases(DATA.players.m5_wins, 'm5-wins-table');
+      renderCases(DATA.players.ep_wins, 'ep-wins-table');
+
+      renderPlayerTable();
+    }
+
+    function renderPlayerTable() {
+      const q = document.getElementById('player-search').value.trim().toLowerCase();
+      const pos = document.getElementById('player-pos-filter').value;
+      const isFair = state.scope === 'fair_10gw';
+      let list = DATA.players.top_players.filter(p => {
+        if (pos !== 'ALL' && p.pos !== pos) return false;
+        if (q && !p.name.toLowerCase().includes(q) && !p.team.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      const sortKey = state.playerSort;
+      list = [...list].sort((a, b) => ((a[sortKey] ?? -999) - (b[sortKey] ?? -999)) * state.playerDir);
+
+      const cols = isFair
+        ? [['name','Cầu thủ'],['pos','Vị trí'],['team','CLB'],['price','Giá'],['fair_games','Trận'],['fair_actual','Tổng điểm'],['fair_m5','Tổng M5'],['fair_ep','Tổng ep_next'],['fair_m5_mae','M5 MAE'],['fair_ep_mae','ep MAE']]
+        : [['name','Cầu thủ'],['pos','Vị trí'],['team','CLB'],['price','Giá'],['full_games','Trận'],['full_actual','Tổng điểm'],['full_m5','Tổng M5'],['full_m5_mae','M5 MAE']];
+
+      document.getElementById('players-table').innerHTML =
+        '<thead><tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">' +
+        cols.map(([k, lbl], i) => `<th class="py-2 px-2 cursor-pointer hover:text-[var(--foreground)] ${i >= 3 ? 'text-right' : ''}" data-sort="${k}">${lbl}</th>`).join('') +
+        '</tr></thead><tbody>' +
+        list.map(p => `<tr class="border-b border-[var(--border)]/60 hover:bg-[var(--secondary)]/40">
+          <td class="py-1.5 px-2 font-medium">${esc(p.name)}</td>
+          <td class="py-1.5 px-2">${p.pos}</td>
+          <td class="py-1.5 px-2 text-[var(--muted-foreground)]">${esc(p.team)}</td>
+          <td class="py-1.5 px-2 text-right tabular-nums">£${fmt(p.price, 1)}m</td>
+          <td class="py-1.5 px-2 text-right tabular-nums">${isFair ? p.fair_games : p.full_games}</td>
+          <td class="py-1.5 px-2 text-right tabular-nums font-bold">${isFair ? p.fair_actual : p.full_actual}</td>
+          <td class="py-1.5 px-2 text-right tabular-nums text-[var(--primary)]">${fmt(isFair ? p.fair_m5 : p.full_m5, 1)}</td>
+          ${isFair ? `<td class="py-1.5 px-2 text-right tabular-nums text-[var(--warning)]">${fmt(p.fair_ep, 1)}</td>` : ''}
+          <td class="py-1.5 px-2 text-right tabular-nums">${fmt(isFair ? p.fair_m5_mae : p.full_m5_mae, 3)}</td>
+          ${isFair ? `<td class="py-1.5 px-2 text-right tabular-nums">${fmt(p.fair_ep_mae, 3)}</td>` : ''}
+        </tr>`).join('') + '</tbody>';
+
+      document.querySelectorAll('#players-table th[data-sort]').forEach(th => {
+        th.onclick = () => {
+          const k = th.dataset.sort;
+          if (k === 'name' || k === 'pos' || k === 'team') return;
+          if (state.playerSort === k) state.playerDir *= -1;
+          else { state.playerSort = k; state.playerDir = -1; }
+          renderPlayerTable();
+        };
+      });
+    }
+
+    function renderActiveTab() {
+      if (state.tab === 'overview') renderOverview();
+      else if (state.tab === 'timeline') renderTimeline();
+      else if (state.tab === 'calibration') renderCalibration();
+      else if (state.tab === 'segments') renderSegments();
+      else if (state.tab === 'players') renderPlayers();
+    }
+
+    function renderAll() {
+      updateScopeButtons();
+      renderTabs();
+      renderActiveTab();
+    }
+
+    document.getElementById('overview-metric').onchange = renderOverview;
+    document.getElementById('timeline-metric').onchange = renderTimeline;
+    document.getElementById('pos-metric').onchange = renderSegments;
+    document.getElementById('price-metric').onchange = renderSegments;
+    document.getElementById('scatter-m5').onclick = () => { state.scatterModel = 'm5'; renderPlayers(); };
+    document.getElementById('scatter-ep').onclick = () => { state.scatterModel = 'ep'; renderPlayers(); };
+    document.getElementById('player-search').oninput = renderPlayerTable;
+    document.getElementById('player-pos-filter').onchange = renderPlayerTable;
+    window.addEventListener('themechange', renderAll);
+
+    renderAll();
+  })();
+  </script>
+</body>
+</html>

@@ -76,6 +76,26 @@ def _event_dataset(rows, event):
     return inputs, rows[event].astype(int), None
 
 
+def _event_params(event, tree_settings):
+    params = {**MODEL_CONFIG, **tree_settings}
+    if event in COUNTS:
+        params.update(objective="poisson", metric="poisson")
+    elif event == "is_defcon":
+        params.update(objective="binary", metric="binary_logloss")
+    else:
+        params.update(objective="multiclass", metric="multi_logloss", num_class=4)
+    return params
+
+
+def fit_event_booster(played, event, tree_settings, rounds):
+    inputs, target, weights = _event_dataset(played, event)
+    return lgb.train(
+        _event_params(event, tree_settings),
+        lgb.Dataset(inputs, label=target, weight=weights),
+        num_boost_round=rounds,
+    )
+
+
 def _fit_booster(played, event, tree_settings):
     latest_season = played["season"].max()
     early_gw = 25 if event == "is_defcon" else 31
@@ -88,36 +108,19 @@ def _fit_booster(played, event, tree_settings):
         if not early.empty
         else played.iloc[:0]
     )
-    params = {**MODEL_CONFIG, **tree_settings}
-    if event in COUNTS:
-        params["objective"] = "poisson"
-        params["metric"] = "poisson"
-    elif event == "is_defcon":
-        params["objective"] = "binary"
-        params["metric"] = "binary_logloss"
-    else:
-        params["objective"] = "multiclass"
-        params["metric"] = "multi_logloss"
-        params["num_class"] = 4
-
     if len(fit_rows) >= 500 and len(early) >= 100:
         x_fit, y_fit, w_fit = _event_dataset(fit_rows, event)
         x_val, y_val, w_val = _event_dataset(early, event)
         fit_ds = lgb.Dataset(x_fit, label=y_fit, weight=w_fit)
         val_ds = lgb.Dataset(x_val, label=y_val, weight=w_val, reference=fit_ds)
         return lgb.train(
-            params,
+            _event_params(event, tree_settings),
             fit_ds,
             num_boost_round=MAX_EVENT_ROUNDS,
             valid_sets=[val_ds],
             callbacks=[lgb.early_stopping(STOPPING_ROUNDS, verbose=False)],
         )
-    x_all, y_all, w_all = _event_dataset(played, event)
-    return lgb.train(
-        params,
-        lgb.Dataset(x_all, label=y_all, weight=w_all),
-        num_boost_round=EVENT_ROUNDS,
-    )
+    return fit_event_booster(played, event, tree_settings, EVENT_ROUNDS)
 
 
 def event_scores(rows, event, predicted):

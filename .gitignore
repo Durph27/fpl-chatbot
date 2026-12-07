@@ -4,3 +4,5 @@ __pycache__/
 data/raw/
 .vscode
 data/chroma_db/
+/docs/ml-reports/
+/data/ml-models/

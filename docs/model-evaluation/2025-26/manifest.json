@@ -1,0 +1,33 @@
+{
+  "archived_at_utc": "2026-12-07T04:55:22.109392+00:00",
+  "git_commit": "a01e2e6cd83dbb59ba3dcdc19c2ac1e7caf3c408",
+  "models": [
+    "player-events-e86b8e687370cabb",
+    "xpts-ens-060831813bd3f46d"
+  ],
+  "versions": {
+    "lightgbm": "4.6.0",
+    "numpy": "2.5.3",
+    "pandas": "3.0.6",
+    "python": "3.14.4",
+    "scikit_learn": "1.9.0"
+  },
+  "rows": 29747,
+  "gameweeks": 38,
+  "fixture_count": 380,
+  "deadline_snapshot_rows": 0,
+  "sha256": {
+    "2025-26-haul-correlation.html": "c72436958d0f6fa8d995c50a5598d27ad253d2999b0cf546d6d1a043b53a2008",
+    "2025-26-model-vs-ep-next.html": "03872f352979d58c151d3bf56234dc6e7d42e10cbcd9c629dbb33f8648d7ad97",
+    "deadline-snapshots.csv.gz": "e57c1b832ef98dbf5e4cb2af6814b69062e02439e24bc91dace2f18eb3925dda",
+    "matches.csv.gz": "e1b05de7522461cc52dd93957e8cadcd94e0a9ef39ab0d9bfa17dbe7f6126b53",
+    "metrics.json": "27958c30f811fbd895fb0e6213e24986c00e3cd0092dd2646f2c1d5e34ffecd7",
+    "model-inputs.csv.gz": "c3004815306b868f902b4a308e7bcdc560629fdef8022e1922ca73c55d98b22c",
+    "official-comparison.json": "4d7ccb7a7cc675f6f1719a697888dcb39178cf3c4e640e875395944dcbdb63b6",
+    "player-events.json.gz": "97c07aa26d8aaddd33ee87c4676aaaba5df4a3ffa5ebeb458cb50d4452c1479f",
+    "predictions.csv.gz": "9096298c0baf9117f7d1845dfc7854ae773e70bd9ccdabe28e19c77f1b755864",
+    "xpts-ensemble.json.gz": "10184b1d60d5f75ccacd71af54872b1a839767b17d5f3f5d9607d8c06cef8f75",
+    "official-predictions.csv.gz": "1020671cb1087b9738994a4840fb848ade4a5fa632b120ca8145cfd57b28dc1b"
+  },
+  "official_prediction_source": "1f0f41813208964bffb58c78e93d4c07a0144fbf:data/all_seasonal_data.csv"
+}

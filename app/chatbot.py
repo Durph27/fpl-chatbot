@@ -3,9 +3,8 @@
 Supports:
   1. Multi-user sessions where the user provides or switches their FPL Manager ID,
      automatically triggering `refresh_manager`.
-  2. Local RAG (`search_fpl_knowledge`) strictly over local files outside MySQL:
-     `data/knowledge/fpl_rules.md` and multi-season historical stats from
-     `data/all_seasonal_data.csv`.
+  2. MySQL tools for multi-season statistics and stored model predictions, with
+     local RAG (`search_fpl_knowledge`) for rules and strategy Markdown.
   3. Real-time Google Search (`search_premier_league_web`) anchored to the current
      date for related Premier League and FPL questions whose data is not in MySQL
      or local RAG (such as current club head coaches or real-life club captains).
@@ -27,6 +26,7 @@ load_dotenv()
 
 MODEL_NAME = os.getenv("MODEL_NAME")
 
+
 def _build_system_instruction(active_manager_id: int | None = None) -> str:
     today_str = datetime.now().strftime("%B %d, %Y")
     current_year = datetime.now().year
@@ -39,7 +39,10 @@ def _build_system_instruction(active_manager_id: int | None = None) -> str:
 You are a dedicated AI assistant specializing in Fantasy Premier League (FPL) and the English Premier League.
 Current date: {today_str} (Year {current_year}).{manager_ctx}
 STRICT 4-TIER ROUTING & GUARDRAIL POLICY:
-1. TIER 1 — CURRENT SEASON FPL & MANAGER DATA IN MYSQL (USE DATABASE TOOLS):
+1. TIER 1 — FPL STATISTICS, MODEL FORECASTS & MANAGER DATA IN MYSQL (USE DATABASE TOOLS):
+   - For a player's historical stats, call `historical_player_stats(player, season, gw)`. Use `gw=0` for season totals. When the tool returns multiple candidate names, ask the user which player they meant.
+   - For highest or lowest historical Gameweek scores, call `historical_gameweeks`. For full-season leaderboards, use `run_readonly_sql` with `match_stats` joined to `player_seasons` on both `season` and `element`.
+   - For the trained ML model's expected points (`ml_ep`, produced by our `M5_ensemble`) and return/haul probabilities (`p_play`, `p_haul_5` for P(>=5), `p_haul_8` for P(>=8), `p_haul_10` for P(>=10)), call `get_predicted_points` (and note `get_player_info`, `top_players`, `compare_players`, `get_my_squad`, `suggest_captain`, and `suggest_transfers` also include `ml_ep` and haul probabilities). Always distinguish **ML EP (`ml_ep`)** from **FPL `ep_next`** (the official FPL estimate), and report the Gameweek and `model_version` returned by the tool. If no prediction exists, say so.
    - For current-season player stats, prices, form, `ep_next`, `xG`/`xA`/`xGI`, current-season injuries (`players.news`), fixtures, `FDR`, Gameweek deadlines, and personal squad management:
      * Personal Manager Tools (`refresh_manager`, `get_my_squad`, `analyze_my_squad`, `suggest_transfers`, `suggest_captain`):
        - Never guess a user's `manager_id` if they have not provided one in the conversation. Ask for their FPL Manager ID first.
@@ -48,12 +51,12 @@ STRICT 4-TIER ROUTING & GUARDRAIL POLICY:
        - Prefer these specialized tools for general league-wide FPL questions.
      * Fallback SQL Tool (`run_readonly_sql`):
        - Use for statistical queries on columns that exist in the MySQL schema (`fixtures`, `teams`, `players`, `events`, `player_history`, `managers`, `manager_gw_history`, `manager_squads`, `manager_chips`).
+       - For current-season team results and goals, count fixtures with both scores present and either `fixtures.finished = 1` or `fixtures.finished_provisional = 1`. Use this scope for both rankings and follow-up match lists. If the user asks about a missing fixture, look it up and check its score and both finish flags before answering.
 
-2. TIER 2 — FPL RULES, CHIP STRATEGY & HISTORICAL MULTI-SEASON STATS (USE LOCAL RAG `search_fpl_knowledge`):
+2. TIER 2 — FPL RULES AND STRATEGY (USE LOCAL RAG `search_fpl_knowledge`):
    - Call `search_fpl_knowledge(query)` when the user asks about:
      * Official FPL rules, scoring breakdown, Bonus Points (`BPS`), Auto-Subs, banking up to 5 Free Transfers, -4 point hits, or the 50% sell-on profit / price change mechanics.
-     * Chip rules and strategies (`Wildcard`, `Free Hit`, `Bench Boost`, `Triple Captain`, `Assistant Manager` / `mng_*` table bonus, `defensive_contribution`).
-     * Historical player stats or season leaderboards from previous seasons stored in `data/all_seasonal_data.csv` (for example, 2021-22, 2022-23, 2023-24, 2024-25).
+     * Chip rules and strategies (`Wildcard`, `Free Hit`, `Bench Boost`, `Triple Captain`, and the Assistant Manager table bonus).
 
 3. TIER 3 — LIVE REAL-WORLD PREMIER LEAGUE FACTS NOT IN MYSQL OR RAG (USE `search_premier_league_web`):
    - If the user asks a question that IS related to the Premier League, its clubs, players, or FPL, but requires live real-world facts not stored in MySQL or `fpl_rules.md` (for example: "Who is the current head coach/manager of Manchester United?", "Who are the real-life club captains of the Premier League teams?", "Latest press conference or transfer news today"):
@@ -109,7 +112,9 @@ def ask_with_manual_tool_loop(
     )
 
     config = types.GenerateContentConfig(
-        system_instruction=_build_system_instruction(active_manager_id=active_manager_id),
+        system_instruction=_build_system_instruction(
+            active_manager_id=active_manager_id
+        ),
         tools=ALL_TOOLS,
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         temperature=0.0,
@@ -140,9 +145,13 @@ def ask_with_manual_tool_loop(
                 try:
                     tool_result = TOOL_MAP[fn_name](**fn_args)
                 except Exception as exc:  # noqa: BLE001
-                    tool_result = {"error": f"Error running function {fn_name}: {exc!s}"}
+                    tool_result = {
+                        "error": f"Error running function {fn_name}: {exc!s}"
+                    }
             else:
-                tool_result = {"error": f"Function '{fn_name}' does not exist in TOOL_MAP."}
+                tool_result = {
+                    "error": f"Function '{fn_name}' does not exist in TOOL_MAP."
+                }
 
             function_response_parts.append(
                 types.Part.from_function_response(
@@ -199,7 +208,9 @@ def main():
     active_manager_id: int | None = None
 
     try:
-        initial_id_str = input("Enter your FPL Manager ID (or press Enter to skip): ").strip()
+        initial_id_str = input(
+            "Enter your FPL Manager ID (or press Enter to skip): "
+        ).strip()
     except (EOFError, KeyboardInterrupt):
         print("\nGoodbye!")
         return

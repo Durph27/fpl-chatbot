@@ -10,6 +10,7 @@ const state = {
   sessionsLoading: false,
   allPlayers: [],
   allTeams: [],
+  predictionMeta: null,
   playersLoading: false,
   playersLoaded: false,
   playersLoadPromise: null,
@@ -558,6 +559,7 @@ const SHARED_PLAYER_STAT_HEADERS = [
   { key: "form", label: "Form", cls: "num-col" },
   { key: "points_per_game", label: "PPG", cls: "num-col" },
   { key: "ep_next", label: "ep_next", cls: "num-col" },
+  { key: "ml_ep", label: "ml_ep", cls: "num-col ml-ep-header" },
   { key: "minutes", label: "Min", cls: "num-col" },
   { key: "goals_scored", label: "G", cls: "num-col" },
   { key: "assists", label: "A", cls: "num-col" },
@@ -571,10 +573,33 @@ const SHARED_PLAYER_STAT_HEADERS = [
   { key: "value_points_per_m", label: "Pts/£m", cls: "num-col" },
 ];
 
+function formatMlEpTooltip(p) {
+  if (p.ml_ep === null || p.ml_ep === undefined) {
+    return "No ML prediction available";
+  }
+  const gwNum = p.ml_gw ?? state.predictionMeta?.gw;
+  const gwLabel = gwNum ? `GW${gwNum} ML EP` : "ML EP";
+  const parts = [`${gwLabel}: ${fmt(p.ml_ep, 2)}`];
+  if (p.ml_p_haul_5 !== null && p.ml_p_haul_5 !== undefined) {
+    parts.push(`P(≥5): ${Math.round(num(p.ml_p_haul_5) * 100)}%`);
+  }
+  if (p.ml_p_haul_8 !== null && p.ml_p_haul_8 !== undefined) {
+    parts.push(`P(≥8): ${Math.round(num(p.ml_p_haul_8) * 100)}%`);
+  }
+  if (p.ml_p_haul_10 !== null && p.ml_p_haul_10 !== undefined) {
+    parts.push(`P(≥10): ${Math.round(num(p.ml_p_haul_10) * 100)}%`);
+  }
+  return parts.join(" · ");
+}
+
 function renderRichPlayerRow(p, firstCellHtml, extraBadgeHtml = "") {
   const pid = p.id ?? p.player_id;
   const st = getStatusLabel(p.status, p.chance_of_playing_next_round);
   const newsTitle = p.news ? `${st.text}: ${p.news}` : st.text;
+  const hasMlEp = p.ml_ep !== null && p.ml_ep !== undefined && Number.isFinite(Number(p.ml_ep));
+  const mlEpCell = hasMlEp
+    ? `<td class="num-col ml-ep-cell" title="${escapeHtml(formatMlEpTooltip(p))}"><strong>${fmt(p.ml_ep, 2)}</strong></td>`
+    : `<td class="num-col ml-ep-cell ml-ep-empty" title="No ML prediction available">—</td>`;
   const valPerM =
     p.value_points_per_m !== undefined && p.value_points_per_m !== null
       ? p.value_points_per_m
@@ -605,6 +630,7 @@ function renderRichPlayerRow(p, firstCellHtml, extraBadgeHtml = "") {
       <td class="num-col">${fmt(p.form, 1)}</td>
       <td class="num-col">${fmt(p.points_per_game, 1)}</td>
       <td class="num-col">${fmt(p.ep_next, 1)}</td>
+      ${mlEpCell}
       <td class="num-col">${num(p.minutes)}</td>
       <td class="num-col">${num(p.goals_scored)}</td>
       <td class="num-col">${num(p.assists)}</td>
@@ -932,6 +958,7 @@ async function fetchAllPlayers(force = false) {
       const data = await resp.json();
       state.allPlayers = data.players || [];
       state.allTeams = data.teams || [];
+      state.predictionMeta = data.prediction_meta || null;
       state.playersLoaded = true;
       populateClubFilter(state.allTeams);
       return state.allPlayers;
@@ -986,6 +1013,7 @@ function getSortedFilteredPlayers() {
   const field = state.sortField;
   const dir = state.sortDir === "asc" ? 1 : -1;
   const textFields = new Set(["web_name", "team", "position"]);
+  const nullableNumFields = new Set(["ml_ep"]);
 
   filtered.sort((a, b) => {
     if (textFields.has(field)) {
@@ -994,6 +1022,13 @@ function getSortedFilteredPlayers() {
       if (va < vb) return -1 * dir;
       if (va > vb) return 1 * dir;
       return num(b.total_points) - num(a.total_points);
+    }
+    if (nullableNumFields.has(field)) {
+      const aMissing = a[field] === null || a[field] === undefined || !Number.isFinite(Number(a[field]));
+      const bMissing = b[field] === null || b[field] === undefined || !Number.isFinite(Number(b[field]));
+      if (aMissing && bMissing) return num(b.total_points) - num(a.total_points);
+      if (aMissing) return 1;
+      if (bMissing) return -1;
     }
     const diff = num(a[field]) - num(b[field]);
     if (diff !== 0) return diff * dir;
@@ -1152,6 +1187,18 @@ document.addEventListener("keydown", (e) => {
 
 function renderModalHeader(p) {
   const st = getStatusLabel(p.status, p.chance_of_playing_next_round);
+  const hasMlEp = p.ml_ep !== null && p.ml_ep !== undefined && Number.isFinite(Number(p.ml_ep));
+  const mlEpHtml = hasMlEp ? fmt(p.ml_ep, 2) : "—";
+  const hasHaulProbs =
+    p.ml_p_haul_5 !== null &&
+    p.ml_p_haul_5 !== undefined &&
+    p.ml_p_haul_8 !== null &&
+    p.ml_p_haul_8 !== undefined &&
+    p.ml_p_haul_10 !== null &&
+    p.ml_p_haul_10 !== undefined;
+  const haulHtml = hasHaulProbs
+    ? `<span><strong>P(5+/8+/10+):</strong> ${Math.round(num(p.ml_p_haul_5) * 100)}% / ${Math.round(num(p.ml_p_haul_8) * 100)}% / ${Math.round(num(p.ml_p_haul_10) * 100)}%</span>`
+    : "";
   playerModalHeaderEl.innerHTML = `
     <div class="player-modal-title-row">
       <h3 id="player-modal-title">${escapeHtml(p.full_name || p.web_name)}</h3>
@@ -1165,6 +1212,8 @@ function renderModalHeader(p) {
       <span><strong>Form:</strong> ${fmt(p.form, 1)}</span>
       <span><strong>PPG:</strong> ${fmt(p.points_per_game, 1)}</span>
       <span><strong>ep_next:</strong> ${fmt(p.ep_next, 1)}</span>
+      <span><strong>ml_ep:</strong> <span class="ml-ep-cell">${mlEpHtml}</span></span>
+      ${haulHtml}
       <span><strong>Min:</strong> ${num(p.minutes)}</span>
       <span><strong>G/A:</strong> ${num(p.goals_scored)}/${num(p.assists)}</span>
       <span><strong>xGI:</strong> ${fmt(p.xGI, 2)}</span>

@@ -1229,6 +1229,20 @@ body {
   text-align: right !important;
 }
 
+.ml-ep-cell {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+[data-theme="light"] .ml-ep-cell {
+  color: var(--brand-purple);
+}
+
+.ml-ep-empty {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
 .empty-state-text {
   color: var(--text-secondary);
   font-size: 14px;

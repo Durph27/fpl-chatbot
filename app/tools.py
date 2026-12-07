@@ -6,9 +6,9 @@ Compatible with the table structure in `app/ingest.py`, `app/ingest_manager.py`,
     `fixture_difficulty`, `gameweek_summary`
   - Personal manager tools: `refresh_manager`, `get_my_squad`, `analyze_my_squad`,
     `suggest_transfers`, `suggest_captain`
-  - ChromaDB RAG knowledge tool: `search_fpl_knowledge` (searches official FPL rules,
-    chip rules, scoring rules, and complete multi-season player & Gameweek stats from
-    `data/all_seasonal_data.csv`)
+  - Multi-season results and forecasts: `historical_player_stats`, `historical_gameweeks`,
+    `get_predicted_points`
+  - ChromaDB knowledge tool: `search_fpl_knowledge` (FPL rules and strategy)
   - Fallback SQL tool: `run_readonly_sql`
   - Real-time Google Search tool: `search_premier_league_web` (for live Premier League
     and FPL questions not stored in the MySQL database or local RAG files)
@@ -31,7 +31,13 @@ from google.genai import types
 from sqlalchemy import text
 
 from app.db import engine
-from app.history import historical_gameweeks
+from app.history import (
+    get_latest_predictions_map,
+    get_predicted_points,
+    historical_gameweeks,
+    historical_player_stats,
+    resolve_current_prediction_scope,
+)
 from app.ingest_manager import sync_manager
 from app.rag import retrieve_fpl_knowledge
 
@@ -177,7 +183,9 @@ def _find_player_rows(player_name: str, limit: int = 5) -> pd.DataFrame:
     )
 
 
-def _get_team_upcoming_fixtures(team_id: int, start_gw: int, num_gws: int) -> list[dict[str, Any]]:
+def _get_team_upcoming_fixtures(
+    team_id: int, start_gw: int, num_gws: int
+) -> list[dict[str, Any]]:
     """
     Get a team's fixtures from start_gw through start_gw + num_gws - 1.
     """
@@ -201,9 +209,42 @@ def _get_team_upcoming_fixtures(team_id: int, start_gw: int, num_gws: int) -> li
     df = pd.read_sql(
         sql,
         engine,
-        params={"team_id": int(team_id), "start_gw": int(start_gw), "end_gw": int(end_gw)},
+        params={
+            "team_id": int(team_id),
+            "start_gw": int(start_gw),
+            "end_gw": int(end_gw),
+        },
     )
     return _clean_records(df)
+
+
+def _load_prediction_lookup(
+    gw: int | None = None,
+) -> tuple[dict[int, dict[str, Any]], dict[str, Any]]:
+    with engine.connect() as conn:
+        return get_latest_predictions_map(conn, gw=gw or 0)
+
+
+def _attach_ml_fields(
+    record: dict[str, Any],
+    pred_map: dict[int, dict[str, Any]],
+    pred_meta: dict[str, Any],
+    id_key: str = "id",
+) -> dict[str, Any]:
+    pid = record.get(id_key)
+    pred = pred_map.get(int(pid)) if pid is not None else None
+    record["ml_ep"] = pred["ml_ep"] if pred else None
+    record["ml_gw"] = pred_meta.get("gw")
+    record["ml_model_version"] = pred_meta.get("model_version")
+    record["p_play"] = pred["p_play"] if pred else None
+    record["p_haul_5"] = pred["p_haul_5"] if pred else None
+    record["p_haul_8"] = pred["p_haul_8"] if pred else None
+    record["p_haul_10"] = pred["p_haul_10"] if pred else None
+    record["ml_p_play"] = record["p_play"]
+    record["ml_p_haul_5"] = record["p_haul_5"]
+    record["ml_p_haul_8"] = record["p_haul_8"]
+    record["ml_p_haul_10"] = record["p_haul_10"]
+    return record
 
 
 def _score_player_for_upcoming_gws(
@@ -212,10 +253,12 @@ def _score_player_for_upcoming_gws(
     next_gw: int,
 ) -> dict[str, Any]:
     """
-    Compute a composite score for a player based on `ep_next`, `form`, `FDR`,
-    home/away venue, and availability (`status` and `chance_of_playing_next_round`).
+    Compute a composite score for a player based on `ml_ep` (when available),
+    `ep_next`, `form`, `FDR`, home/away venue, and availability (`status` and `chance_of_playing_next_round`).
     """
     ep_next = float(player.get("ep_next") or 0.0)
+    ml_ep_val = player.get("ml_ep")
+    ml_ep = float(ml_ep_val) if ml_ep_val is not None else None
     form = float(player.get("form") or 0.0)
     ppg = float(player.get("points_per_game") or 0.0)
     next_gw_fixtures = [f for f in fixtures if f["gw"] == next_gw]
@@ -244,11 +287,29 @@ def _score_player_for_upcoming_gws(
     else:
         availability_mult = 1.0
 
-    raw_score = (0.50 * ep_next) + (0.35 * form) + (0.15 * ppg) + fixture_bonus
-    final_score = round(max(0.0, raw_score) * availability_mult, 2)
+    if ml_ep is not None:
+        if availability_mult == 0.0 or not next_gw_fixtures:
+            base_score = (0.50 * ep_next) + (0.35 * form) + (0.15 * ppg) + fixture_bonus
+            final_score = round(max(0.0, base_score) * availability_mult, 2)
+        else:
+            raw_score = (
+                (0.60 * ml_ep)
+                + (0.20 * ep_next * availability_mult)
+                + (0.15 * form * availability_mult)
+                + (0.35 * fixture_bonus * availability_mult)
+            )
+            final_score = round(max(0.0, raw_score), 2)
+    else:
+        raw_score = (0.50 * ep_next) + (0.35 * form) + (0.15 * ppg) + fixture_bonus
+        final_score = round(max(0.0, raw_score) * availability_mult, 2)
 
     return {
         "score": final_score,
+        "ml_ep": ml_ep,
+        "p_play": player.get("p_play"),
+        "p_haul_5": player.get("p_haul_5"),
+        "p_haul_8": player.get("p_haul_8"),
+        "p_haul_10": player.get("p_haul_10"),
         "ep_next": ep_next,
         "form": form,
         "avg_fdr": avg_fdr,
@@ -260,6 +321,7 @@ def _score_player_for_upcoming_gws(
 # =====================================================================
 # GENERAL FPL TOOLS
 # =====================================================================
+
 
 def get_player_info(player_name: str, num_gws: int = 3) -> dict[str, Any]:
     """Get detailed FPL player information, including form, expected statistics (xG, xA, xGI), injury status, and upcoming fixtures.
@@ -281,8 +343,9 @@ def get_player_info(player_name: str, num_gws: int = 3) -> dict[str, Any]:
         }
 
     records = _clean_records(df)
-    primary = records[0]
     next_gw = _get_next_gw()
+    pred_map, pred_meta = _load_prediction_lookup(next_gw)
+    primary = _attach_ml_fields(records[0], pred_map, pred_meta, id_key="id")
     upcoming = _get_team_upcoming_fixtures(primary["team_id"], next_gw, num_gws)
 
     avg_fdr = (
@@ -294,9 +357,12 @@ def get_player_info(player_name: str, num_gws: int = 3) -> dict[str, Any]:
     return {
         "found": True,
         "player": primary,
+        "ml_prediction_meta": pred_meta,
         "upcoming_fixtures": upcoming,
         "avg_fixture_difficulty": avg_fdr,
-        "other_matches": [r["web_name"] for r in records[1:]] if len(records) > 1 else [],
+        "other_matches": [r["web_name"] for r in records[1:]]
+        if len(records) > 1
+        else [],
     }
 
 
@@ -314,7 +380,7 @@ def top_players(
         position: Position to filter by: 'GK', 'DEF', 'MID', or 'FWD'. Empty for all positions.
         max_price: Maximum price in millions (for example, 8.0 or 6.5). Empty for no limit.
         team: Team abbreviation or name (for example, 'ARS', 'LIV', 'MCI', 'Arsenal', or 'Liverpool'). Empty for all teams.
-        sort_by: Sort criterion. Defaults to 'form'.
+        sort_by: Sort criterion (including 'ml_ep', 'form', 'ep_next', 'total_points', 'p_haul_5', 'p_haul_8', 'p_haul_10'). Defaults to 'form'.
         limit: Number of players to return (1-20, default 5).
         min_minutes: Minimum minutes played this season (default 0).
 
@@ -324,9 +390,20 @@ def top_players(
     limit = max(1, min(int(limit), 20))
     min_minutes = max(0, int(min_minutes))
 
+    with engine.connect() as conn:
+        pred_season, pred_gw, pred_version = resolve_current_prediction_scope(conn)
+    has_pred = bool(pred_season and pred_gw and pred_version)
+
     sort_map = {
         "form": "CAST(p.form AS DECIMAL(10,2))",
         "ep_next": "CAST(p.ep_next AS DECIMAL(10,2))",
+        "ml_ep": "COALESCE(pred.predicted_points, -1)" if has_pred else "CAST(p.ep_next AS DECIMAL(10,2))",
+        "predicted_points": "COALESCE(pred.predicted_points, -1)" if has_pred else "CAST(p.ep_next AS DECIMAL(10,2))",
+        "xpts": "COALESCE(pred.predicted_points, -1)" if has_pred else "CAST(p.ep_next AS DECIMAL(10,2))",
+        "ml_xpts": "COALESCE(pred.predicted_points, -1)" if has_pred else "CAST(p.ep_next AS DECIMAL(10,2))",
+        "p_haul_5": "COALESCE(pred.p_haul_5, -1)" if has_pred else "CAST(p.ep_next AS DECIMAL(10,2))",
+        "p_haul_8": "COALESCE(pred.p_haul_8, -1)" if has_pred else "CAST(p.ep_next AS DECIMAL(10,2))",
+        "p_haul_10": "COALESCE(pred.p_haul_10, -1)" if has_pred else "CAST(p.ep_next AS DECIMAL(10,2))",
         "total_points": "p.total_points",
         "points": "p.total_points",
         "xg": "CAST(p.expected_goals AS DECIMAL(10,2))",
@@ -351,7 +428,16 @@ def top_players(
 
     if position:
         pos_clean = position.upper().strip()
-        pos_aliases = {"FW": "FWD", "ST": "FWD", "GK": "GK", "GKP": "GK", "DEF": "DEF", "DF": "DEF", "MID": "MID", "MF": "MID"}
+        pos_aliases = {
+            "FW": "FWD",
+            "ST": "FWD",
+            "GK": "GK",
+            "GKP": "GK",
+            "DEF": "DEF",
+            "DF": "DEF",
+            "MID": "MID",
+            "MF": "MID",
+        }
         pos_clean = pos_aliases.get(pos_clean, pos_clean)
         conditions.append("p.position = :pos")
         params["pos"] = pos_clean
@@ -361,9 +447,36 @@ def top_players(
         params["max_price"] = float(max_price)
 
     if team:
-        conditions.append("(UPPER(t.short_name) = UPPER(:team) OR LOWER(t.name) LIKE LOWER(:team_like))")
+        conditions.append(
+            "(UPPER(t.short_name) = UPPER(:team) OR LOWER(t.name) LIKE LOWER(:team_like))"
+        )
         params["team"] = team.strip()
         params["team_like"] = f"%{team.strip()}%"
+
+    if has_pred:
+        pred_select = """
+            ROUND(pred.predicted_points, 2) AS ml_ep,
+            ROUND(pred.p_play, 4) AS p_play,
+            ROUND(pred.p_haul_5, 4) AS p_haul_5,
+            ROUND(pred.p_haul_8, 4) AS p_haul_8,
+            ROUND(pred.p_haul_10, 4) AS p_haul_10,"""
+        pred_join = """
+        LEFT JOIN predictions pred
+            ON pred.element = p.id
+           AND pred.season = :pred_season
+           AND pred.gw = :pred_gw
+           AND pred.model_version = :pred_version"""
+        params["pred_season"] = pred_season
+        params["pred_gw"] = int(pred_gw)
+        params["pred_version"] = pred_version
+    else:
+        pred_select = """
+            NULL AS ml_ep,
+            NULL AS p_play,
+            NULL AS p_haul_5,
+            NULL AS p_haul_8,
+            NULL AS p_haul_10,"""
+        pred_join = ""
 
     where_clause = " AND ".join(conditions)
     sql = text(f"""
@@ -373,7 +486,7 @@ def top_players(
             p.position,
             p.price,
             p.form,
-            p.ep_next,
+            p.ep_next,{pred_select}
             p.total_points,
             p.points_per_game,
             ROUND(p.total_points / NULLIF(p.price, 0), 2) AS value_points_per_m,
@@ -389,7 +502,7 @@ def top_players(
             p.status,
             p.chance_of_playing_next_round
         FROM players p
-        JOIN teams t ON t.id = p.team
+        JOIN teams t ON t.id = p.team{pred_join}
         WHERE {where_clause}
         ORDER BY {order_col} DESC, p.total_points DESC
         LIMIT :lim
@@ -405,13 +518,18 @@ def top_players(
             "min_minutes": min_minutes,
             "limit": limit,
         },
+        "prediction_meta": {
+            "season": pred_season,
+            "gw": pred_gw,
+            "model_version": pred_version,
+        },
         "count": len(df),
         "players": _clean_records(df),
     }
 
 
 def compare_players(player_names: list[str], num_gws: int = 3) -> dict[str, Any]:
-    """Compare performance, form, expected statistics (xG, xA, xGI), and upcoming fixtures for two or more players.
+    """Compare performance, form, expected statistics (xG, xA, xGI), ML predictions (`ml_ep`), and upcoming fixtures for two or more players.
 
     Args:
         player_names: Player names to compare (for example, ['Salah', 'Palmer', 'Saka']).
@@ -422,6 +540,7 @@ def compare_players(player_names: list[str], num_gws: int = 3) -> dict[str, Any]
     """
     num_gws = max(1, min(int(num_gws), 5))
     next_gw = _get_next_gw()
+    pred_map, pred_meta = _load_prediction_lookup(next_gw)
 
     comparison_list = []
     not_found = []
@@ -432,7 +551,7 @@ def compare_players(player_names: list[str], num_gws: int = 3) -> dict[str, Any]
             not_found.append(name)
             continue
 
-        player = _clean_records(df)[0]
+        player = _attach_ml_fields(_clean_records(df)[0], pred_map, pred_meta, id_key="id")
         fixtures = _get_team_upcoming_fixtures(player["team_id"], next_gw, num_gws)
         avg_fdr = (
             round(sum(f["difficulty"] for f in fixtures) / len(fixtures), 2)
@@ -444,34 +563,42 @@ def compare_players(player_names: list[str], num_gws: int = 3) -> dict[str, Any]
             for f in fixtures
         ]
 
-        comparison_list.append({
-            "web_name": player["web_name"],
-            "team": player["team_short"],
-            "position": player["position"],
-            "price": player["price"],
-            "form": player["form"],
-            "total_points": player["total_points"],
-            "points_per_game": player["points_per_game"],
-            "ep_next": player["ep_next"],
-            "minutes": player["minutes"],
-            "goals_scored": player["goals_scored"],
-            "assists": player["assists"],
-            "clean_sheets": player["clean_sheets"],
-            "bonus": player["bonus"],
-            "xG": player["xG"],
-            "xA": player["xA"],
-            "xGI": player["xGI"],
-            "ict_index": player["ict_index"],
-            "selected_by_percent": player["selected_by_percent"],
-            "status": player["status"],
-            "news": player["news"],
-            "avg_fdr_next_gws": avg_fdr,
-            "upcoming_fixtures": fixture_summary,
-        })
+        comparison_list.append(
+            {
+                "web_name": player["web_name"],
+                "team": player["team_short"],
+                "position": player["position"],
+                "price": player["price"],
+                "form": player["form"],
+                "total_points": player["total_points"],
+                "points_per_game": player["points_per_game"],
+                "ep_next": player["ep_next"],
+                "ml_ep": player["ml_ep"],
+                "p_play": player["p_play"],
+                "p_haul_5": player["p_haul_5"],
+                "p_haul_8": player["p_haul_8"],
+                "p_haul_10": player["p_haul_10"],
+                "minutes": player["minutes"],
+                "goals_scored": player["goals_scored"],
+                "assists": player["assists"],
+                "clean_sheets": player["clean_sheets"],
+                "bonus": player["bonus"],
+                "xG": player["xG"],
+                "xA": player["xA"],
+                "xGI": player["xGI"],
+                "ict_index": player["ict_index"],
+                "selected_by_percent": player["selected_by_percent"],
+                "status": player["status"],
+                "news": player["news"],
+                "avg_fdr_next_gws": avg_fdr,
+                "upcoming_fixtures": fixture_summary,
+            }
+        )
 
     return {
         "start_gw": next_gw,
         "num_gws": num_gws,
+        "ml_prediction_meta": pred_meta,
         "compared_players": comparison_list,
         "not_found": not_found,
     }
@@ -530,18 +657,22 @@ def fixture_difficulty(
             else None
         )
 
-        team_reports.append({
-            "team_name": t_row["name"],
-            "short_name": t_row["short_name"],
-            "matches_count": len(fixtures),
-            "avg_fdr": avg_fdr,
-            "blank_gws": blank_gws,
-            "double_gws": double_gws,
-            "fixtures": fixtures if team_short_name else [
-                f"GW{f['gw']}: {f['opponent']}({f['venue']},{f['difficulty']})"
-                for f in fixtures
-            ],
-        })
+        team_reports.append(
+            {
+                "team_name": t_row["name"],
+                "short_name": t_row["short_name"],
+                "matches_count": len(fixtures),
+                "avg_fdr": avg_fdr,
+                "blank_gws": blank_gws,
+                "double_gws": double_gws,
+                "fixtures": fixtures
+                if team_short_name
+                else [
+                    f"GW{f['gw']}: {f['opponent']}({f['venue']},{f['difficulty']})"
+                    for f in fixtures
+                ],
+            }
+        )
 
     team_reports.sort(key=lambda x: (x["avg_fdr"] is None, x["avg_fdr"] or 99.0))
 
@@ -601,13 +732,21 @@ def gameweek_summary(gw: int | None = None) -> dict[str, Any]:
         ORDER BY f.kickoff_time ASC, f.id ASC
     """)
     fixtures_df = pd.read_sql(fixtures_sql, engine, params={"gw": target_gw})
-    all_teams_df = pd.read_sql(text("SELECT short_name, name FROM teams ORDER BY id"), engine)
+    all_teams_df = pd.read_sql(
+        text("SELECT short_name, name FROM teams ORDER BY id"), engine
+    )
 
     fixtures_list = _clean_records(fixtures_df)
-    team_match_counts: dict[str, int] = {row["short_name"]: 0 for _, row in all_teams_df.iterrows()}
+    team_match_counts: dict[str, int] = {
+        row["short_name"]: 0 for _, row in all_teams_df.iterrows()
+    }
     for match in fixtures_list:
-        team_match_counts[match["home_short"]] = team_match_counts.get(match["home_short"], 0) + 1
-        team_match_counts[match["away_short"]] = team_match_counts.get(match["away_short"], 0) + 1
+        team_match_counts[match["home_short"]] = (
+            team_match_counts.get(match["home_short"], 0) + 1
+        )
+        team_match_counts[match["away_short"]] = (
+            team_match_counts.get(match["away_short"], 0) + 1
+        )
 
     blank_teams = [t for t, c in team_match_counts.items() if c == 0]
     double_teams = [t for t, c in team_match_counts.items() if c >= 2]
@@ -624,6 +763,7 @@ def gameweek_summary(gw: int | None = None) -> dict[str, Any]:
 # =====================================================================
 # PERSONAL MANAGER TOOLS (MULTI-USER SUPPORT)
 # =====================================================================
+
 
 def refresh_manager(manager_id: int) -> dict[str, Any]:
     """Synchronize an FPL manager's latest profile, squad, chips, and history from the official FPL API into MySQL using `sync_manager`.
@@ -675,7 +815,10 @@ def get_my_squad(manager_id: int) -> dict[str, Any]:
     try:
         _ensure_manager_synced(target_id)
     except Exception as exc:  # noqa: BLE001
-        return {"found": False, "error": f"Could not load or sync manager {target_id}: {exc!s}"}
+        return {
+            "found": False,
+            "error": f"Could not load or sync manager {target_id}: {exc!s}",
+        }
 
     mgr_df = pd.read_sql(
         text("SELECT * FROM managers WHERE manager_id = :mid"),
@@ -683,7 +826,10 @@ def get_my_squad(manager_id: int) -> dict[str, Any]:
         params={"mid": target_id},
     )
     if mgr_df.empty:
-        return {"found": False, "error": f"Manager {target_id} was not found in `managers`."}
+        return {
+            "found": False,
+            "error": f"Manager {target_id} was not found in `managers`.",
+        }
 
     with engine.connect() as conn:
         latest_gw = conn.execute(
@@ -692,7 +838,10 @@ def get_my_squad(manager_id: int) -> dict[str, Any]:
         ).scalar()
 
     if latest_gw is None:
-        return {"found": False, "error": f"No squad found in `manager_squads` for manager {target_id}."}
+        return {
+            "found": False,
+            "error": f"No squad found in `manager_squads` for manager {target_id}.",
+        }
 
     squad_sql = text("""
         SELECT
@@ -740,9 +889,13 @@ def get_my_squad(manager_id: int) -> dict[str, Any]:
         WHERE ms.manager_id = :mid AND ms.gw = :gw
         ORDER BY ms.squad_position ASC
     """)
-    squad_df = pd.read_sql(squad_sql, engine, params={"mid": target_id, "gw": int(latest_gw)})
+    squad_df = pd.read_sql(
+        squad_sql, engine, params={"mid": target_id, "gw": int(latest_gw)}
+    )
     chips_df = pd.read_sql(
-        text("SELECT gw, chip_name, used_time FROM manager_chips WHERE manager_id = :mid ORDER BY gw ASC"),
+        text(
+            "SELECT gw, chip_name, used_time FROM manager_chips WHERE manager_id = :mid ORDER BY gw ASC"
+        ),
         engine,
         params={"mid": target_id},
     )
@@ -773,16 +926,24 @@ def get_my_squad(manager_id: int) -> dict[str, Any]:
     mgr_info["bank_balance_m"] = _normalize_money(mgr_info.get("bank_balance"))
     mgr_info["team_value_m"] = _normalize_money(mgr_info.get("team_value"))
 
-    squad_players = _clean_records(squad_df)
+    next_gw = _get_next_gw()
+    pred_map, pred_meta = _load_prediction_lookup(next_gw)
+    squad_players = [
+        _attach_ml_fields(p, pred_map, pred_meta, id_key="player_id")
+        for p in _clean_records(squad_df)
+    ]
     starting_xi = [p for p in squad_players if (p.get("squad_position") or 0) <= 11]
     bench = [p for p in squad_players if (p.get("squad_position") or 0) > 11]
     captain = next((p["web_name"] for p in squad_players if p.get("is_captain")), None)
-    vice_captain = next((p["web_name"] for p in squad_players if p.get("is_vice_captain")), None)
+    vice_captain = next(
+        (p["web_name"] for p in squad_players if p.get("is_vice_captain")), None
+    )
 
     return {
         "found": True,
         "manager": mgr_info,
         "squad_gw": int(latest_gw),
+        "prediction_meta": pred_meta,
         "overall_points": mgr_info.get("overall_points"),
         "overall_rank": mgr_info.get("overall_rank"),
         "bank_balance_m": mgr_info["bank_balance_m"],
@@ -836,7 +997,11 @@ def analyze_my_squad(manager_id: int, num_gws: int = 3) -> dict[str, Any]:
             for f in fixtures
         ]
 
-        role = "Starting XI" if (p.get("squad_position") or 0) <= 11 else f"Bench #{(p.get('squad_position') or 12) - 11}"
+        role = (
+            "Starting XI"
+            if (p.get("squad_position") or 0) <= 11
+            else f"Bench #{(p.get('squad_position') or 12) - 11}"
+        )
         status = (p.get("status") or "a").lower()
         chance = p.get("chance_of_playing_next_round")
         news = p.get("news")
@@ -857,7 +1022,11 @@ def analyze_my_squad(manager_id: int, num_gws: int = 3) -> dict[str, Any]:
             "upcoming_fixtures": fixture_str,
         }
 
-        if status != "a" or (chance is not None and float(chance) < 100) or (news and str(news).strip()):
+        if (
+            status != "a"
+            or (chance is not None and float(chance) < 100)
+            or (news and str(news).strip())
+        ):
             injured_or_doubtful.append(player_summary)
 
         if len(next_gw_matches) == 0:
@@ -925,8 +1094,14 @@ def suggest_transfers(
 
     next_gw = _get_next_gw()
     mgr = squad_data["manager"]
-    bank_m = float(budget) if budget is not None else float(squad_data["bank_balance_m"] or 0.0)
-    free_transfers = int(mgr.get("free_transfers") if mgr.get("free_transfers") is not None else 1)
+    bank_m = (
+        float(budget)
+        if budget is not None
+        else float(squad_data["bank_balance_m"] or 0.0)
+    )
+    free_transfers = int(
+        mgr.get("free_transfers") if mgr.get("free_transfers") is not None else 1
+    )
     points_hit = 0 if free_transfers >= 1 else -4
 
     all_squad = squad_data["starting_xi"] + squad_data["bench"]
@@ -935,7 +1110,16 @@ def suggest_transfers(
 
     pos_filter = None
     if position:
-        pos_aliases = {"FW": "FWD", "ST": "FWD", "GK": "GK", "GKP": "GK", "DEF": "DEF", "DF": "DEF", "MID": "MID", "MF": "MID"}
+        pos_aliases = {
+            "FW": "FWD",
+            "ST": "FWD",
+            "GK": "GK",
+            "GKP": "GK",
+            "DEF": "DEF",
+            "DF": "DEF",
+            "MID": "MID",
+            "MF": "MID",
+        }
         pos_filter = pos_aliases.get(position.upper().strip(), position.upper().strip())
 
     teams_df = pd.read_sql(text("SELECT id FROM teams"), engine)
@@ -955,30 +1139,86 @@ def suggest_transfers(
     squad_evaluated.sort(key=lambda x: (x["score"], x["ep_next"], x["form"]))
     weakest_players = squad_evaluated[:6]
 
-    market_sql = text("""
-        SELECT
-            p.id AS player_id,
-            p.web_name,
-            t.id AS team_id,
-            t.short_name AS team,
-            p.position,
-            p.price,
-            p.form,
-            p.ep_next,
-            p.total_points,
-            p.points_per_game,
-            p.minutes,
-            p.status,
-            p.news,
-            p.chance_of_playing_next_round
-        FROM players p
-        JOIN teams t ON t.id = p.team
-        WHERE p.status = 'a'
-          AND (p.chance_of_playing_next_round IS NULL OR p.chance_of_playing_next_round >= 75)
-        ORDER BY CAST(p.ep_next AS DECIMAL(10,2)) DESC, CAST(p.form AS DECIMAL(10,2)) DESC
-        LIMIT 120
-    """)
-    market_df = pd.read_sql(market_sql, engine)
+    with engine.connect() as conn:
+        pred_season, pred_gw, pred_version = resolve_current_prediction_scope(
+            conn, gw=next_gw
+        )
+    has_pred = bool(pred_season and pred_gw and pred_version)
+
+    if has_pred:
+        market_sql = text("""
+            SELECT
+                p.id AS player_id,
+                p.web_name,
+                t.id AS team_id,
+                t.short_name AS team,
+                p.position,
+                p.price,
+                p.form,
+                p.ep_next,
+                ROUND(pred.predicted_points, 2) AS ml_ep,
+                ROUND(pred.p_play, 4) AS p_play,
+                ROUND(pred.p_haul_5, 4) AS p_haul_5,
+                ROUND(pred.p_haul_8, 4) AS p_haul_8,
+                ROUND(pred.p_haul_10, 4) AS p_haul_10,
+                p.total_points,
+                p.points_per_game,
+                p.minutes,
+                p.status,
+                p.news,
+                p.chance_of_playing_next_round
+            FROM players p
+            JOIN teams t ON t.id = p.team
+            LEFT JOIN predictions pred
+                ON pred.element = p.id
+               AND pred.season = :pred_season
+               AND pred.gw = :pred_gw
+               AND pred.model_version = :pred_version
+            WHERE p.status = 'a'
+              AND (p.chance_of_playing_next_round IS NULL OR p.chance_of_playing_next_round >= 75)
+            ORDER BY COALESCE(pred.predicted_points, CAST(p.ep_next AS DECIMAL(10,2))) DESC,
+                     CAST(p.form AS DECIMAL(10,2)) DESC
+            LIMIT 120
+        """)
+        market_df = pd.read_sql(
+            market_sql,
+            engine,
+            params={
+                "pred_season": pred_season,
+                "pred_gw": int(pred_gw),
+                "pred_version": pred_version,
+            },
+        )
+    else:
+        market_sql = text("""
+            SELECT
+                p.id AS player_id,
+                p.web_name,
+                t.id AS team_id,
+                t.short_name AS team,
+                p.position,
+                p.price,
+                p.form,
+                p.ep_next,
+                NULL AS ml_ep,
+                NULL AS p_play,
+                NULL AS p_haul_5,
+                NULL AS p_haul_8,
+                NULL AS p_haul_10,
+                p.total_points,
+                p.points_per_game,
+                p.minutes,
+                p.status,
+                p.news,
+                p.chance_of_playing_next_round
+            FROM players p
+            JOIN teams t ON t.id = p.team
+            WHERE p.status = 'a'
+              AND (p.chance_of_playing_next_round IS NULL OR p.chance_of_playing_next_round >= 75)
+            ORDER BY CAST(p.ep_next AS DECIMAL(10,2)) DESC, CAST(p.form AS DECIMAL(10,2)) DESC
+            LIMIT 120
+        """)
+        market_df = pd.read_sql(market_sql, engine)
     market_players = _clean_records(market_df)
 
     market_evaluated = []
@@ -1008,12 +1248,21 @@ def suggest_transfers(
                 continue
 
             in_team_id = int(p_in["team_id"])
-            current_in_team_count = club_counts[in_team_id] - (1 if in_team_id == out_team_id else 0)
+            current_in_team_count = club_counts[in_team_id] - (
+                1 if in_team_id == out_team_id else 0
+            )
             if current_in_team_count >= 3:
                 continue
 
             score_gain = round(p_in["score"] - p_out["score"], 2)
-            ep_gain_next_gw = round((p_in["ep_next"] - p_out["ep_next"]) + points_hit, 2)
+            ep_gain_next_gw = round(
+                (p_in["ep_next"] - p_out["ep_next"]) + points_hit, 2
+            )
+            net_ml_ep_gain_next_gw = (
+                round((p_in["ml_ep"] - p_out["ml_ep"]) + points_hit, 2)
+                if p_in.get("ml_ep") is not None and p_out.get("ml_ep") is not None
+                else None
+            )
             if score_gain <= 0.5:
                 continue
 
@@ -1022,42 +1271,63 @@ def suggest_transfers(
                 continue
             used_pairs.add(pair_key)
 
-            best_for_this_out.append({
-                "position": p_out["position"],
-                "player_out": {
-                    "web_name": p_out["web_name"],
-                    "team": p_out["team"],
-                    "price": p_out["price"],
-                    "form": p_out["form"],
-                    "ep_next": p_out["ep_next"],
-                    "avg_fdr": p_out["avg_fdr"],
-                    "status": p_out["status"],
-                    "news": p_out.get("news"),
-                },
-                "player_in": {
-                    "web_name": p_in["web_name"],
-                    "team": p_in["team"],
-                    "price": p_in["price"],
-                    "form": p_in["form"],
-                    "ep_next": p_in["ep_next"],
-                    "avg_fdr": p_in["avg_fdr"],
-                    "upcoming_fixtures": [
-                        f"GW{f['gw']}: {f['opponent']} ({f['venue']}, FDR={f['difficulty']})"
-                        for f in p_in["fixtures"]
-                    ],
-                },
-                "max_budget_for_slot": max_affordable,
-                "bank_remaining_after_transfer": round(max_affordable - float(p_in["price"]), 1),
-                "free_transfers_available": free_transfers,
-                "points_hit": points_hit,
-                "net_ep_gain_next_gw": ep_gain_next_gw,
-                "transfer_rating_gain": score_gain,
-            })
+            best_for_this_out.append(
+                {
+                    "position": p_out["position"],
+                    "player_out": {
+                        "web_name": p_out["web_name"],
+                        "team": p_out["team"],
+                        "price": p_out["price"],
+                        "form": p_out["form"],
+                        "ep_next": p_out["ep_next"],
+                        "ml_ep": p_out.get("ml_ep"),
+                        "p_play": p_out.get("p_play"),
+                        "p_haul_5": p_out.get("p_haul_5"),
+                        "p_haul_8": p_out.get("p_haul_8"),
+                        "p_haul_10": p_out.get("p_haul_10"),
+                        "avg_fdr": p_out["avg_fdr"],
+                        "status": p_out["status"],
+                        "news": p_out.get("news"),
+                    },
+                    "player_in": {
+                        "web_name": p_in["web_name"],
+                        "team": p_in["team"],
+                        "price": p_in["price"],
+                        "form": p_in["form"],
+                        "ep_next": p_in["ep_next"],
+                        "ml_ep": p_in.get("ml_ep"),
+                        "p_play": p_in.get("p_play"),
+                        "p_haul_5": p_in.get("p_haul_5"),
+                        "p_haul_8": p_in.get("p_haul_8"),
+                        "p_haul_10": p_in.get("p_haul_10"),
+                        "avg_fdr": p_in["avg_fdr"],
+                        "upcoming_fixtures": [
+                            f"GW{f['gw']}: {f['opponent']} ({f['venue']}, FDR={f['difficulty']})"
+                            for f in p_in["fixtures"]
+                        ],
+                    },
+                    "max_budget_for_slot": max_affordable,
+                    "bank_remaining_after_transfer": round(
+                        max_affordable - float(p_in["price"]), 1
+                    ),
+                    "free_transfers_available": free_transfers,
+                    "points_hit": points_hit,
+                    "net_ep_gain_next_gw": ep_gain_next_gw,
+                    "net_ml_ep_gain_next_gw": net_ml_ep_gain_next_gw,
+                    "transfer_rating_gain": score_gain,
+                }
+            )
 
-        best_for_this_out.sort(key=lambda x: (x["transfer_rating_gain"], x["net_ep_gain_next_gw"]), reverse=True)
+        best_for_this_out.sort(
+            key=lambda x: (x["transfer_rating_gain"], x["net_ep_gain_next_gw"]),
+            reverse=True,
+        )
         recommendations.extend(best_for_this_out[:2])
 
-    recommendations.sort(key=lambda x: (x["transfer_rating_gain"], x["net_ep_gain_next_gw"]), reverse=True)
+    recommendations.sort(
+        key=lambda x: (x["transfer_rating_gain"], x["net_ep_gain_next_gw"]),
+        reverse=True,
+    )
 
     return {
         "manager_id": int(manager_id),
@@ -1100,30 +1370,47 @@ def suggest_captain(
         fixtures = _get_team_upcoming_fixtures(p["team_id"], next_gw, num_gws)
         metrics = _score_player_for_upcoming_gws(p, fixtures, next_gw)
 
-        candidates.append({
-            "web_name": p["web_name"],
-            "team": p["team"],
-            "position": p["position"],
-            "price": p["price"],
-            "squad_role": "Starting XI" if (p.get("squad_position") or 0) <= 11 else "Bench",
-            "is_current_captain": bool(p.get("is_captain")),
-            "is_current_vice_captain": bool(p.get("is_vice_captain")),
-            "captain_score": metrics["score"],
-            "ep_next": metrics["ep_next"],
-            "form": metrics["form"],
-            "total_points": p["total_points"],
-            "status": p["status"],
-            "chance_of_playing_next_round": p.get("chance_of_playing_next_round"),
-            "news": p.get("news"),
-            "matches_in_next_gw": metrics["matches_next_gw"],
-            "avg_fdr": metrics["avg_fdr"],
-            "upcoming_fixtures": [
-                f"GW{f['gw']}: {f['opponent']} ({f['venue']}, FDR={f['difficulty']})"
-                for f in fixtures
-            ],
-        })
+        candidates.append(
+            {
+                "web_name": p["web_name"],
+                "team": p["team"],
+                "position": p["position"],
+                "price": p["price"],
+                "squad_role": "Starting XI"
+                if (p.get("squad_position") or 0) <= 11
+                else "Bench",
+                "is_current_captain": bool(p.get("is_captain")),
+                "is_current_vice_captain": bool(p.get("is_vice_captain")),
+                "captain_score": metrics["score"],
+                "ml_ep": metrics["ml_ep"],
+                "p_play": metrics["p_play"],
+                "p_haul_5": metrics["p_haul_5"],
+                "p_haul_8": metrics["p_haul_8"],
+                "p_haul_10": metrics["p_haul_10"],
+                "ep_next": metrics["ep_next"],
+                "form": metrics["form"],
+                "total_points": p["total_points"],
+                "status": p["status"],
+                "chance_of_playing_next_round": p.get("chance_of_playing_next_round"),
+                "news": p.get("news"),
+                "matches_in_next_gw": metrics["matches_next_gw"],
+                "avg_fdr": metrics["avg_fdr"],
+                "upcoming_fixtures": [
+                    f"GW{f['gw']}: {f['opponent']} ({f['venue']}, FDR={f['difficulty']})"
+                    for f in fixtures
+                ],
+            }
+        )
 
-    candidates.sort(key=lambda x: (x["captain_score"], x["ep_next"], x["form"]), reverse=True)
+    candidates.sort(
+        key=lambda x: (
+            x["captain_score"],
+            x["ml_ep"] if x["ml_ep"] is not None else x["ep_next"],
+            x["ep_next"],
+            x["form"],
+        ),
+        reverse=True,
+    )
     top_list = candidates[:limit]
 
     return {
@@ -1133,38 +1420,41 @@ def suggest_captain(
         "current_captain": squad_data["current_captain"],
         "current_vice_captain": squad_data["current_vice_captain"],
         "recommended_captain": top_list[0]["web_name"] if top_list else None,
-        "recommended_vice_captain": top_list[1]["web_name"] if len(top_list) > 1 else None,
+        "recommended_vice_captain": top_list[1]["web_name"]
+        if len(top_list) > 1
+        else None,
         "candidates": top_list,
     }
 
 
 # =====================================================================
-# CHROMADB RAG KNOWLEDGE TOOL (RULES, STRATEGY & FULL HISTORICAL CSV)
+# CHROMADB KNOWLEDGE TOOL (RULES AND STRATEGY)
 # =====================================================================
+
 
 def search_fpl_knowledge(
     query: str,
     season: str | None = None,
     top_k: int = 5,
 ) -> dict[str, Any]:
-    """Query the local ChromaDB vector database (`data/chroma_db`) containing official FPL rules (`data/knowledge/fpl_rules.md`) and complete multi-season player & Gameweek stats from `data/all_seasonal_data.csv`.
+    """Search local FPL rules and strategy documents in ChromaDB.
 
     Use this tool when the user asks about:
-      1. Official FPL rules, scoring system, Bonus Points (BPS), `defensive_contribution`, or Assistant Manager (`mng_*`) scoring.
+      1. Official FPL rules, scoring system, Bonus Points (BPS), defensive contribution, or Assistant Manager scoring.
       2. Free transfer rollover rules (banking up to 5 Free Transfers), -4 point hits, or how player price rises/falls and the 50% sell-on profit rule work.
       3. Chip rules and strategy (Wildcard, Free Hit, Bench Boost, Triple Captain, Assistant Manager).
-      4. Historical player performance, Gameweek-by-Gameweek (`GW`) points logs, or season leaderboards from past seasons in `data/all_seasonal_data.csv` (for example, '2021-22', '2022-23', '2023-24', '2024-25').
-
     Args:
-        query: Search query describing the FPL rule, strategy concept, or historical player/season to retrieve.
-        season: Optional historical season filter (for example, '2022-23' or '2023-24'). Leave empty for general rules or multi-season search.
+        query: The FPL rule, scoring mechanic, or strategy to look up.
+        season: Optional season context for the rules question.
         top_k: Number of top semantic documents to return from ChromaDB (1-10, default 5).
 
     Returns:
         A dictionary containing the most relevant documents and similarity scores from ChromaDB.
     """
-    return retrieve_fpl_knowledge(query=query, top_k=top_k, season=season,
-                                  category="fpl_rules_and_strategy" if not season else None)
+    search_query = (
+        f"FPL season {season.strip()}: {query}" if season and season.strip() else query
+    )
+    return retrieve_fpl_knowledge(query=search_query, top_k=top_k)
 
 
 # =====================================================================
@@ -1183,9 +1473,13 @@ def run_readonly_sql(sql_query: str) -> dict[str, Any]:
     Main MySQL table structures available for SELECT queries:
       - teams(id, name, short_name, strength, strength_overall_home, strength_overall_away, strength_attack_home, strength_attack_away, strength_defence_home, strength_defence_away)
       - players(id, code, web_name, first_name, second_name, team, element_type, position, price, now_cost, total_points, form, points_per_game, ep_next, minutes, starts, goals_scored, assists, clean_sheets, goals_conceded, yellow_cards, red_cards, saves, bonus, bps, expected_goals, expected_assists, expected_goal_involvements, expected_goals_conceded, ict_index, selected_by_percent, status, news, chance_of_playing_next_round)
-      - fixtures(id, event, team_h, team_a, team_h_score, team_a_score, team_h_difficulty, team_a_difficulty, kickoff_time, finished, started)
+      - fixtures(id, event, team_h, team_a, team_h_score, team_a_score, team_h_difficulty, team_a_difficulty, kickoff_time, finished, finished_provisional, started)
       - events(id, name, deadline_time, finished, is_current, is_next, average_entry_score, highest_score)
       - player_history(element, fixture, opponent_team, total_points, was_home, kickoff_time, round, minutes, goals_scored, assists, clean_sheets, goals_conceded, bps, value, selected)
+      - match_stats(season, element, fixture, gw, kickoff_time, team_name, opponent_name, was_home, position, is_manager, total_points, minutes, goals_scored, assists, clean_sheets, bonus, bps, expected_goals, expected_assists, expected_goal_involvements)
+      - player_seasons(season, element, player_key, display_name, position, team_name, is_manager)
+      - players_master(player_key, fpl_code, display_name)
+      - predictions(season, gw, element, model_version, predicted_points, p_play, p_haul_5, p_haul_8, p_haul_10, created_at)
       - managers(manager_id, player_first_name, player_last_name, team_name, region_name, current_gw, overall_points, overall_rank, team_value, bank_balance, free_transfers, available_chips, updated_at)
       - manager_gw_history(manager_id, gw, points, total_points, overall_rank, gw_rank, bank, team_value, event_transfers, event_transfers_cost, points_on_bench)
       - manager_squads(manager_id, gw, player_id, squad_position, multiplier, is_captain, is_vice_captain)
@@ -1193,8 +1487,12 @@ def run_readonly_sql(sql_query: str) -> dict[str, Any]:
 
     IMPORTANT DATABASE SCOPE RULES:
       - The tables above DO NOT store real-life club head coaches/managers, real-life club captains, referee names, or external football news. Do NOT call `run_readonly_sql` for those questions; call `search_premier_league_web` instead.
-      - For official FPL rules, chip mechanics, or historical multi-season stats from `all_seasonal_data.csv`, call `search_fpl_knowledge` instead.
+      - For official rules and chip mechanics, use `search_fpl_knowledge`.
+      - For historical player totals and Gameweek rankings, prefer `historical_player_stats` and `historical_gameweeks`. For a season leaderboard, sum `match_stats.total_points` by season and element, filter out rows where `is_manager` is true, and join `player_seasons` on both season and element for the name.
+      - For model forecasts, use `get_predicted_points`.
       - When querying `fixtures` for a team `t.id`:
+        * For current-season match results, totals and rankings, use `(f.finished = 1 OR f.finished_provisional = 1) AND f.team_h_score IS NOT NULL AND f.team_a_score IS NOT NULL`. A provisionally finished fixture already has a full-time score.
+        * Use `f.finished = 1` when the user explicitly asks for finalized results only. For a disputed result, check both finish flags and the recorded score on the fixture.
         * Clean sheet condition: `(f.team_h = t.id AND f.team_a_score = 0) OR (f.team_a = t.id AND f.team_h_score = 0)`
         * Goals scored by `t.id`: `CASE WHEN f.team_h = t.id THEN f.team_h_score ELSE f.team_a_score END`
         * Goals conceded by `t.id`: `CASE WHEN f.team_h = t.id THEN f.team_a_score ELSE f.team_h_score END`
@@ -1214,7 +1512,9 @@ def run_readonly_sql(sql_query: str) -> dict[str, Any]:
         return {"error": "The query must start with SELECT or WITH."}
 
     if _FORBIDDEN_SQL_PATTERN.search(cleaned_sql):
-        return {"error": "Execution rejected: a forbidden SQL keyword was found in read-only mode."}
+        return {
+            "error": "Execution rejected: a forbidden SQL keyword was found in read-only mode."
+        }
 
     if "LIMIT" not in cleaned_sql.upper():
         cleaned_sql = f"{cleaned_sql} LIMIT 50"
@@ -1236,6 +1536,7 @@ def run_readonly_sql(sql_query: str) -> dict[str, Any]:
 # =====================================================================
 # REAL-TIME GOOGLE SEARCH TOOL FOR RELATED PREMIER LEAGUE / FPL FACTS
 # =====================================================================
+
 
 def _fetch_google_news_rss(query: str, max_items: int = 8) -> list[dict[str, str]]:
     """
@@ -1276,12 +1577,18 @@ def search_premier_league_web(question: str) -> dict[str, Any]:
     current_year = now.year
 
     try:
-        teams_df = pd.read_sql(text("SELECT name, short_name FROM teams ORDER BY name"), engine)
-        current_teams = [f"{r['name']} ({r['short_name']})" for _, r in teams_df.iterrows()]
+        teams_df = pd.read_sql(
+            text("SELECT name, short_name FROM teams ORDER BY name"), engine
+        )
+        current_teams = [
+            f"{r['name']} ({r['short_name']})" for _, r in teams_df.iterrows()
+        ]
     except Exception:  # noqa: BLE001
         current_teams = []
 
-    dated_query = f"{question} {current_year}" if str(current_year) not in question else question
+    dated_query = (
+        f"{question} {current_year}" if str(current_year) not in question else question
+    )
     live_headlines = _fetch_google_news_rss(dated_query, max_items=8)
 
     api_key = os.getenv("GEMINI_API_KEY")
@@ -1354,6 +1661,8 @@ def search_premier_league_web(question: str) -> dict[str, Any]:
 
 ALL_TOOLS = [
     historical_gameweeks,
+    historical_player_stats,
+    get_predicted_points,
     get_player_info,
     top_players,
     compare_players,

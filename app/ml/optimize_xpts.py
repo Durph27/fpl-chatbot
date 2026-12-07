@@ -55,6 +55,7 @@ MAX_ROUNDS = 600
 STOPPING_ROUNDS = 35
 HAUL_THRESHOLD = 10
 RETURN_THRESHOLD = 8
+MIN_RETURN_THRESHOLD = 5
 SIMPLEX_STEP = 0.05
 EPSILON = 1e-6
 
@@ -143,6 +144,18 @@ def enforce_haul_hierarchy(p_8, p_10):
     if not (np.isfinite(a8).all() and np.isfinite(a10).all()):
         raise ValueError("Haul probabilities must be finite")
     return a8, np.minimum(a10, a8)
+
+
+def enforce_return_hierarchy(p_5, p_8, p_10):
+    """Ensure 0 <= P(>=10) <= P(>=8) <= P(>=5) <= 1 element-wise."""
+    a5 = np.clip(np.asarray(p_5, dtype=float), 0.0, 1.0)
+    a8 = np.clip(np.asarray(p_8, dtype=float), 0.0, 1.0)
+    a10 = np.clip(np.asarray(p_10, dtype=float), 0.0, 1.0)
+    if not (np.isfinite(a5).all() and np.isfinite(a8).all() and np.isfinite(a10).all()):
+        raise ValueError("Return probabilities must be finite")
+    a8 = np.minimum(a8, a5)
+    a10 = np.minimum(a10, a8)
+    return a5, a8, a10
 
 
 def compute_regression_metrics(df, pred_col, actual_col="total_points"):
@@ -464,7 +477,7 @@ def _select_haul_model(train_df, val_df, label_col="is_haul"):
 
 
 class EnsembleXptsModel:
-    """Combined xPts predictor (M2 + M3 + M4 simplex) and P(>=8), P(>=10) classifiers."""
+    """Combined xPts predictor (M2 + M3 + M4 simplex) and P(>=5), P(>=8), P(>=10) heads."""
 
     def __init__(self, artifact):
         if artifact["schema"] != ENSEMBLE_SCHEMA:
@@ -472,6 +485,7 @@ class EnsembleXptsModel:
         self.artifact = artifact
         self.direct_booster = lgb.Booster(model_str=artifact["m3_direct"]["booster"])
         self.hurdle_booster = lgb.Booster(model_str=artifact["m4_hurdle"]["booster"])
+        self.haul_5_booster = lgb.Booster(model_str=artifact["haul_5"]["booster"])
         self.haul_8_booster = lgb.Booster(model_str=artifact["haul_8"]["booster"])
         self.haul_booster = lgb.Booster(model_str=artifact["haul"]["booster"])
 
@@ -519,19 +533,23 @@ class EnsembleXptsModel:
         ens_raw = blend_predictions(m2_raw, m3_raw, m4_raw, weights)
 
         haul_ctx = context_rows.assign(xpts_decomposed=m2_raw)
+        p_5 = self._predict_binary_head(
+            self.haul_5_booster, self.artifact["haul_5"], haul_ctx
+        )
         p_8 = self._predict_binary_head(
             self.haul_8_booster, self.artifact["haul_8"], haul_ctx
         )
         p_10 = self._predict_binary_head(
             self.haul_booster, self.artifact["haul"], haul_ctx
         )
-        p_8, p_10 = enforce_haul_hierarchy(p_8, p_10)
+        p_5, p_8, p_10 = enforce_return_hierarchy(p_5, p_8, p_10)
         return pd.DataFrame(
             {
                 "xpts_m2": m2_raw,
                 "xpts_m3": m3_raw,
                 "xpts_m4": m4_raw,
                 "xpts_ensemble": ens_raw,
+                "p_haul_5": p_5,
                 "p_haul_8": p_8,
                 "p_haul_10": p_10,
                 "p_haul": p_10,
@@ -555,6 +573,7 @@ def _prepare_dataset(conn, event_model, *, max_season=None):
             columns={"xpts_raw": "xpts_decomposed", "defcon_points": "defcon_points_pred"}
         )
     )
+    merged["is_haul_5"] = merged["total_points"].ge(MIN_RETURN_THRESHOLD).astype(int)
     merged["is_haul_8"] = merged["total_points"].ge(RETURN_THRESHOLD).astype(int)
     merged["is_haul"] = merged["total_points"].ge(HAUL_THRESHOLD).astype(int)
     return merged, m2, history, teams
@@ -606,18 +625,25 @@ def train_ensemble(conn, event_model):
         xpts_ensemble=best_blend["pred"],
     )
 
+    print("Training 5-point return classifier P(total_points >= 5)...", file=sys.stderr, flush=True)
+    haul5_best, haul5_cands = _select_haul_model(train_df, val_df, label_col="is_haul_5")
     print("Training 8-point return classifier P(total_points >= 8)...", file=sys.stderr, flush=True)
     haul8_best, haul8_cands = _select_haul_model(train_df, val_df, label_col="is_haul_8")
     print("Training Haul classifier P(total_points >= 10)...", file=sys.stderr, flush=True)
     haul_best, haul_cands = _select_haul_model(train_df, val_df, label_col="is_haul")
-    p_8_val, p_10_val = enforce_haul_hierarchy(haul8_best["val_prob"], haul_best["val_prob"])
-    val_eval = val_eval.assign(p_haul_8=p_8_val, p_haul_10=p_10_val, p_haul=p_10_val)
+    p_5_val, p_8_val, p_10_val = enforce_return_hierarchy(
+        haul5_best["val_prob"], haul8_best["val_prob"], haul_best["val_prob"]
+    )
+    val_eval = val_eval.assign(
+        p_haul_5=p_5_val, p_haul_8=p_8_val, p_haul_10=p_10_val, p_haul=p_10_val
+    )
 
     val_comparison = {
         "M2_decomposed_upgraded": compute_regression_metrics(val_eval, "xpts_m2"),
         "M3_direct": compute_regression_metrics(val_eval, "xpts_m3"),
         "M4_hurdle": compute_regression_metrics(val_eval, "xpts_m4"),
         "M5_ensemble": compute_regression_metrics(val_eval, "xpts_ensemble"),
+        "haul_5_classifier": compute_haul_metrics(val_eval, "p_haul_5", "is_haul_5"),
         "haul_8_classifier": compute_haul_metrics(val_eval, "p_haul_8", "is_haul_8"),
         "haul_classifier": compute_haul_metrics(val_eval, "p_haul_10", "is_haul"),
     }
@@ -640,6 +666,9 @@ def train_ensemble(conn, event_model):
             "val_mae": best_blend["mae"],
             "val_top11_avg_pts": _top11_for(best_blend["pred"]),
         },
+        "haul_5": {
+            key: value for key, value in haul5_best.items() if key != "val_prob"
+        },
         "haul_8": {
             key: value for key, value in haul8_best.items() if key != "val_prob"
         },
@@ -650,6 +679,7 @@ def train_ensemble(conn, event_model):
         "candidates": {
             "m3_direct": m3_cands,
             "m4_hurdle": m4_cands,
+            "haul_5": haul5_cands,
             "haul_8": haul8_cands,
             "haul": haul_cands,
         },
@@ -691,6 +721,7 @@ def evaluate_test(conn, event_model, ens_model):
             "M4_hurdle": compute_regression_metrics(s_df, "xpts_m4"),
             "M5_ensemble_raw": compute_regression_metrics(s_df, "xpts_ensemble"),
             "M5_ensemble_adjusted": compute_regression_metrics(s_df, "xpts_adjusted"),
+            "haul_5_classifier": compute_haul_metrics(s_df, "p_haul_5", "is_haul_5"),
             "haul_8_classifier": compute_haul_metrics(s_df, "p_haul_8", "is_haul_8"),
             "haul_classifier": compute_haul_metrics(s_df, "p_haul_10", "is_haul"),
         }
@@ -755,6 +786,9 @@ def live_predict(conn, event_model, ens_model, as_of, horizon=1, gw=None):
     combined["p_play"] = events["p_play"]
     combined["xpts_adjusted"] = adjust_xpts_for_availability(
         combined["xpts_ensemble"], combined
+    )
+    combined["p_haul_5_adjusted"] = adjust_xpts_for_availability(
+        combined["p_haul_5"], combined
     )
     combined["p_haul_8_adjusted"] = adjust_xpts_for_availability(
         combined["p_haul_8"], combined

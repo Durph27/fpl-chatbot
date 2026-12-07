@@ -15,6 +15,7 @@ from app.ml.optimize_xpts import (
     add_hurdle_features,
     blend_predictions,
     enforce_haul_hierarchy,
+    enforce_return_hierarchy,
     hurdle_expected_points,
     simplex_grid,
 )
@@ -284,3 +285,13 @@ class OptimizationTests(TestCase):
         self.assertTrue(np.all((p10 >= 0.0) & (p10 <= p8) & (p8 <= 1.0)))
         with self.assertRaisesRegex(ValueError, "finite"):
             enforce_haul_hierarchy([0.2], [np.nan])
+
+        r5, r8, r10 = enforce_return_hierarchy(
+            [-0.2, 0.25, 0.40, 1.3], [0.10, 0.30, 0.18, 0.50], [0.05, 0.35, 0.20, 0.60]
+        )
+        np.testing.assert_allclose(r5, [0.0, 0.25, 0.40, 1.0])
+        np.testing.assert_allclose(r8, [0.0, 0.25, 0.18, 0.50])
+        np.testing.assert_allclose(r10, [0.0, 0.25, 0.18, 0.50])
+        self.assertTrue(np.all((r10 >= 0.0) & (r10 <= r8) & (r8 <= r5) & (r5 <= 1.0)))
+        with self.assertRaisesRegex(ValueError, "finite"):
+            enforce_return_hierarchy([np.nan], [0.2], [0.1])

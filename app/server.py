@@ -31,6 +31,7 @@ from sqlalchemy import text
 
 from app.chatbot import run_web_chat_turn
 from app.db import engine
+from app.history import get_latest_predictions_map, resolve_current_prediction_scope
 from app.ingest import fetch as fetch_fpl_api
 from app.rag import get_chroma_collection
 from app.tools import _clean_records, get_my_squad, refresh_manager
@@ -180,6 +181,11 @@ def api_get_squad(manager_id: int) -> dict[str, Any]:
 PLAYER_EXPLORER_SORT_MAP: dict[str, str] = {
     "form": "CAST(p.form AS DECIMAL(10,2))",
     "ep_next": "CAST(p.ep_next AS DECIMAL(10,2))",
+    "ml_ep": "COALESCE(pred.predicted_points, -1)",
+    "predicted_points": "COALESCE(pred.predicted_points, -1)",
+    "p_haul_5": "COALESCE(pred.p_haul_5, -1)",
+    "p_haul_8": "COALESCE(pred.p_haul_8, -1)",
+    "p_haul_10": "COALESCE(pred.p_haul_10, -1)",
     "total_points": "p.total_points",
     "points": "p.total_points",
     "xg": "CAST(p.expected_goals AS DECIMAL(10,2))",
@@ -234,7 +240,22 @@ def api_top_players(
 ) -> dict[str, Any]:
     safe_limit = max(1, min(int(limit), 1500))
     safe_min_minutes = max(0, int(min_minutes))
-    order_col = PLAYER_EXPLORER_SORT_MAP.get(sort_by.lower().strip(), "p.total_points")
+    sort_key = sort_by.lower().strip()
+
+    with engine.connect() as conn:
+        pred_season, pred_gw, pred_version = resolve_current_prediction_scope(conn)
+    has_pred = bool(pred_season and pred_gw and pred_version)
+
+    if not has_pred and sort_key in {
+        "ml_ep",
+        "predicted_points",
+        "p_haul_5",
+        "p_haul_8",
+        "p_haul_10",
+    }:
+        order_col = "CAST(p.ep_next AS DECIMAL(10,2))"
+    else:
+        order_col = PLAYER_EXPLORER_SORT_MAP.get(sort_key, "p.total_points")
 
     conditions = ["p.minutes >= :min_minutes"]
     params: dict[str, Any] = {
@@ -269,6 +290,33 @@ def api_top_players(
         params["team"] = team.strip()
         params["team_like"] = f"%{team.strip()}%"
 
+    if has_pred:
+        pred_select = """
+            ROUND(pred.predicted_points, 2) AS ml_ep,
+            ROUND(pred.p_play, 4) AS ml_p_play,
+            ROUND(pred.p_haul_5, 4) AS ml_p_haul_5,
+            ROUND(pred.p_haul_8, 4) AS ml_p_haul_8,
+            ROUND(pred.p_haul_10, 4) AS ml_p_haul_10,
+            :pred_gw AS ml_gw,"""
+        pred_join = """
+        LEFT JOIN predictions pred
+            ON pred.element = p.id
+           AND pred.season = :pred_season
+           AND pred.gw = :pred_gw
+           AND pred.model_version = :pred_version"""
+        params["pred_season"] = pred_season
+        params["pred_gw"] = int(pred_gw)
+        params["pred_version"] = pred_version
+    else:
+        pred_select = """
+            NULL AS ml_ep,
+            NULL AS ml_p_play,
+            NULL AS ml_p_haul_5,
+            NULL AS ml_p_haul_8,
+            NULL AS ml_p_haul_10,
+            NULL AS ml_gw,"""
+        pred_join = ""
+
     where_clause = " AND ".join(conditions)
     sql = text(f"""
         SELECT
@@ -283,7 +331,7 @@ def api_top_players(
             p.total_points,
             p.form,
             p.points_per_game,
-            p.ep_next,
+            p.ep_next,{pred_select}
             ROUND(p.total_points / NULLIF(p.price, 0), 2) AS value_points_per_m,
             p.minutes,
             p.starts,
@@ -307,7 +355,7 @@ def api_top_players(
             p.news,
             p.chance_of_playing_next_round
         FROM players p
-        JOIN teams t ON t.id = p.team
+        JOIN teams t ON t.id = p.team{pred_join}
         WHERE {where_clause}
         ORDER BY {order_col} DESC, p.total_points DESC, p.id ASC
         LIMIT :lim
@@ -327,6 +375,11 @@ def api_top_players(
             "sort_by": sort_by,
             "min_minutes": safe_min_minutes,
             "limit": safe_limit,
+        },
+        "prediction_meta": {
+            "season": pred_season,
+            "gw": pred_gw,
+            "model_version": pred_version,
         },
         "count": len(df),
         "teams": _clean_records(teams_df),
@@ -382,6 +435,16 @@ def api_player_history(player_id: int) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"Player {player_id} not found.")
 
     player = _clean_records(player_df)[0]
+    with engine.connect() as conn:
+        pred_map, pred_meta = get_latest_predictions_map(conn)
+    pred = pred_map.get(int(player_id))
+    player["ml_ep"] = pred["ml_ep"] if pred else None
+    player["ml_p_play"] = pred["p_play"] if pred else None
+    player["ml_p_haul_5"] = pred["p_haul_5"] if pred else None
+    player["ml_p_haul_8"] = pred["p_haul_8"] if pred else None
+    player["ml_p_haul_10"] = pred["p_haul_10"] if pred else None
+    player["ml_gw"] = pred_meta.get("gw")
+    player["ml_model_version"] = pred_meta.get("model_version")
 
     matches: list[dict[str, Any]] = []
     source = "mysql"

@@ -15,6 +15,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.db import engine
 from app.dbutil import upsert
+from app.ml.features import RESULT_DELAY
 from app.ml.optimize_xpts import (
     DEFAULT_ENSEMBLE_PATH,
     EnsembleXptsModel,
@@ -22,6 +23,7 @@ from app.ml.optimize_xpts import (
     live_predict,
 )
 from app.ml.player_events import DEFAULT_MODEL_PATH, PlayerEventModel
+from app.ml.production import load_production
 from app.ml_data.schema import (
     database_deadline,
     ensure_prediction_columns,
@@ -191,12 +193,23 @@ def publish_predictions(
     horizon: int = 5,
     gw: int | None = None,
     as_of: str | None = None,
-    event_model_path: Path = DEFAULT_MODEL_PATH,
-    ensemble_model_path: Path = DEFAULT_ENSEMBLE_PATH,
+    event_model_path: Path | None = None,
+    ensemble_model_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run live M5 ensemble prediction and upsert weekly rows into `predictions`."""
-    event_model = PlayerEventModel.load(event_model_path)
-    ens_model = EnsembleXptsModel.load(ensemble_model_path)
+    production = (
+        load_production()
+        if event_model_path is None and ensemble_model_path is None
+        else None
+    )
+    if production is None:
+        event_model = PlayerEventModel.load(event_model_path or DEFAULT_MODEL_PATH)
+        ens_model = EnsembleXptsModel.load(ensemble_model_path or DEFAULT_ENSEMBLE_PATH)
+    else:
+        event_model = PlayerEventModel(production["events"])
+        ens_model = EnsembleXptsModel(production["ensemble"])
+    if ens_model.artifact["upstream_event_model"] != event_model.artifact["model_version"]:
+        raise ValueError("Player-event and ensemble model versions do not match")
 
     def _run(active_conn) -> dict[str, Any]:
         ensure_prediction_columns(active_conn)
@@ -207,6 +220,11 @@ def publish_predictions(
         target_gw, resolved_as_of = resolve_target_gw_and_as_of(
             active_conn, gw=gw, as_of=as_of
         )
+        if (
+            production
+            and pd.Timestamp(production["data_through_utc"]) + RESULT_DELAY >= resolved_as_of
+        ):
+            raise ValueError("Production training contains results at or after the forecast cutoff")
         forecast = live_predict(
             active_conn,
             event_model,
@@ -247,8 +265,8 @@ def main() -> None:
     parser.add_argument("--horizon", type=int, default=5)
     parser.add_argument("--gw", type=int)
     parser.add_argument("--as-of", help="ISO 8601 UTC cutoff")
-    parser.add_argument("--event-model", type=Path, default=DEFAULT_MODEL_PATH)
-    parser.add_argument("--ensemble-model", type=Path, default=DEFAULT_ENSEMBLE_PATH)
+    parser.add_argument("--event-model", type=Path)
+    parser.add_argument("--ensemble-model", type=Path)
     args = parser.parse_args()
     summary = publish_predictions(
         horizon=args.horizon,

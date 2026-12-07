@@ -12,7 +12,11 @@ Kho lịch sử đã được nhập vào MySQL. Khi cài trên máy mới, khô
 .\venv\Scripts\python.exe -m app.ml_data.quality
 ```
 
-`python -m app.sync --history` hoặc `python -m app.ingest_history` cập nhật kho ML sau khi nhập lịch sử cầu thủ. `sync_current` sao chép dữ liệu mùa hiện tại đã có trong MySQL. Chạy lại sẽ cập nhật điểm đã sửa theo đúng khóa cầu thủ–trận–mùa.
+`python -m app.sync` đồng bộ lịch và lịch sử trận của mùa hiện tại, cập nhật kho ML, rồi ghi dự báo cho 5 Gameweek. Mỗi lần sync đọc lại lịch sử từ API FPL để lấy cả điểm đính chính. Lượt đọc có thể mất vài phút. Thêm `--history` để làm mới bản tổng kết cầu thủ qua các mùa. `sync_current` sao chép lịch sử đã có trong MySQL theo khóa cầu thủ–trận–mùa.
+
+Model production được train từ toàn bộ trận hợp lệ đã hoàn tất từ 2020/21, gồm cả mùa 2025/26. Sync dùng SHA-256 của dữ liệu huấn luyện để quyết định khi nào cần fit lại. Nếu dấu vân tay trùng, sync dùng lại version hiện tại để cập nhật dự báo theo lịch và trạng thái cầu thủ mới nhất. Khi fit thành công, hai mô hình sự kiện và ensemble được lưu cùng nhau trong `data/ml-models/production.json`. Nếu làm mới model thất bại, sync thử xuất dự báo từ bản có sẵn và trả mã lỗi để lần chạy sau có thể thử lại.
+
+Bản đánh giá 2025/26 trước khi train production nằm trong [docs/model-evaluation/2025-26](../../docs/model-evaluation/2025-26/README.md). Có thể fit production từ dữ liệu đã đồng bộ bằng `python -m app.ml.production`. Các lệnh đánh giá lịch sử bên dưới dùng bộ chia mùa cố định để tái lập các thí nghiệm cũ.
 
 Các mùa 2016–17 đến 2019–20 thiếu vị trí. Tên đội của bốn mùa này được xác minh bằng cách ghép ngày đá và tỉ số rồi kiểm tra lại toàn bộ 1.520 trận. Từ mùa 2020–21, tên đối thủ được suy ra từ hai phía của mỗi trận trong CSV. [Kết quả Premier League trên Football-Data](https://www.football-data.co.uk/englandm.php)
 

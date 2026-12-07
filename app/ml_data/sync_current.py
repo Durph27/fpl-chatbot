@@ -56,7 +56,7 @@ def current_roster(conn, season):
     return roster
 
 
-def write_current(conn):
+def write_current(conn, *, require_complete=False):
     deadline = database_deadline(conn)
     if deadline is None:
         raise RuntimeError(
@@ -67,6 +67,8 @@ def write_current(conn):
     write_players(conn, roster)
 
     if not inspect(conn).has_table("player_history"):
+        if require_complete:
+            raise ValueError("Player history was not loaded")
         print(f"{season}: roster archived, no player_history table yet")
         return season
     rows = pd.read_sql(
@@ -83,6 +85,16 @@ def write_current(conn):
         """,
         conn,
     )
+    if require_complete:
+        finished = set(
+            conn.execute(text("SELECT id FROM fixtures WHERE finished = TRUE")).scalars()
+        )
+        sides = rows.groupby("fixture")["was_home"].nunique()
+        missing = finished.difference(sides.index[sides.eq(2)])
+        if missing:
+            raise ValueError(
+                f"Finished fixtures require history from both teams: {sorted(missing)}"
+            )
     if not rows["opponent_team"].eq(rows["fixture_opponent"]).all():
         raise ValueError("player_history opponent does not match the season's fixture")
     if not rows["round"].eq(rows["fixture_gw"]).all():

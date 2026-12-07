@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from app.history import get_predicted_points
 from app.ml.publish_predictions import aggregate_weekly_predictions
+from app.ml.production import load_production
 from app.server import app
 from app.tools import compare_players, get_player_info, top_players
 
@@ -86,8 +87,10 @@ class MlIntegrationTests(unittest.TestCase):
     def test_published_predictions_and_chatbot_tools(self):
         preds = get_predicted_points(limit=5)
         self.assertTrue(preds["found"])
-        self.assertEqual(preds["gameweek"], 12)
-        self.assertTrue(preds["model_version"].startswith("xpts-ens-"))
+        self.assertGreater(preds["gameweek"], 0)
+        production = load_production()
+        if production:
+            self.assertEqual(preds["model_version"], production["ensemble"]["model_version"])
         self.assertEqual(len(preds["results"]), 5)
         for row in preds["results"]:
             self.assertIsNotNone(row["ml_ep"])
@@ -100,7 +103,7 @@ class MlIntegrationTests(unittest.TestCase):
 
         top = top_players(sort_by="ml_ep", limit=5)
         self.assertEqual(top["count"], 5)
-        self.assertEqual(top["prediction_meta"]["gw"], 12)
+        self.assertEqual(top["prediction_meta"]["gw"], preds["gameweek"])
         ml_vals = [p["ml_ep"] for p in top["players"]]
         self.assertTrue(all(v is not None for v in ml_vals))
         self.assertEqual(ml_vals, sorted(ml_vals, reverse=True))
@@ -109,7 +112,7 @@ class MlIntegrationTests(unittest.TestCase):
         cuyper = get_player_info("De Cuyper")
         self.assertTrue(cuyper["found"])
         self.assertIsNotNone(cuyper["player"]["ml_ep"])
-        self.assertEqual(cuyper["player"]["ml_gw"], 12)
+        self.assertEqual(cuyper["player"]["ml_gw"], preds["gameweek"])
         json.dumps(cuyper, allow_nan=False)
 
         cmp_res = compare_players(["Haaland", "De Cuyper"])
@@ -123,7 +126,7 @@ class MlIntegrationTests(unittest.TestCase):
             resp = client.get("/api/players/top?sort_by=ml_ep&limit=10")
             self.assertEqual(resp.status_code, 200)
             payload = resp.json()
-            self.assertEqual(payload["prediction_meta"]["gw"], 12)
+            self.assertGreater(payload["prediction_meta"]["gw"], 0)
             players = payload["players"]
             self.assertEqual(len(players), 10)
             ml_eps = [p["ml_ep"] for p in players]
@@ -135,7 +138,7 @@ class MlIntegrationTests(unittest.TestCase):
             self.assertEqual(hist.status_code, 200)
             hist_player = hist.json()["player"]
             self.assertIsNotNone(hist_player["ml_ep"])
-            self.assertEqual(hist_player["ml_gw"], 12)
+            self.assertEqual(hist_player["ml_gw"], payload["prediction_meta"]["gw"])
 
             index_html = client.get("/")
             self.assertEqual(index_html.status_code, 200)

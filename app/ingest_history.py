@@ -63,13 +63,14 @@ def write_batch(hist: list, past: list):
                 upsert(df, "player_history_past", conn)
 
 
-def fetch_history(ids, batch_size, pause):
+def fetch_history(ids, batch_size, pause, include_past=True):
     hist, past, failed = [], [], []
     for i, pid in enumerate(ids, 1):
         try:
             data = fetch(f"element-summary/{pid}/")
-            hist.extend(data.get("history", []))
-            past.extend(data.get("history_past", []))
+            hist.extend(data["history"])
+            if include_past:
+                past.extend(data["history_past"])
         except Exception as e:  # noqa: BLE001
             failed.append(pid)
             print(f"  ! error for player {pid}: {e}")
@@ -80,13 +81,15 @@ def fetch_history(ids, batch_size, pause):
     return hist, past, failed
 
 
-def ingest_history(batch_size: int = 50, pause: float = 0.6):
+def ingest_history(batch_size: int = 50, pause: float = 0.6, *, include_past=True, strict=False):
     with season_lock("history"):
         boot = fetch("bootstrap-static/")
         with season_lock() as conn:
             assert_bootstrap_season(conn, boot)
-            ids = sorted(known_ids("players"))
-        hist, past, failed = fetch_history(ids, batch_size, pause)
+            ids = sorted(p["id"] for p in boot["elements"])
+        hist, past, failed = fetch_history(ids, batch_size, pause, include_past)
+        if strict and failed:
+            raise RuntimeError(f"Player history refresh failed for {len(failed)} players")
         # Network reads can take minutes. Hold the season lock only while accessing the database.
         latest = fetch("bootstrap-static/")
         if season_for_deadline(bootstrap_deadline(boot)) != season_for_deadline(
@@ -102,7 +105,7 @@ def ingest_history(batch_size: int = 50, pause: float = 0.6):
             metadata.create_all(conn)
             conn.commit()
             with conn.begin():
-                write_current(conn)
+                write_current(conn, require_complete=strict)
     if failed:
         print("Failed players (re-run to retry):", failed)
 

@@ -6,6 +6,9 @@ import time
 from app.ingest import sync_bootstrap
 from app.ingest_history import ingest_history
 from app.ingest_manager import sync_manager
+from app.ml.optimize_xpts import DEFAULT_ENSEMBLE_PATH
+from app.ml.player_events import DEFAULT_MODEL_PATH
+from app.ml.publish_predictions import publish_predictions
 
 
 def main():
@@ -37,6 +40,17 @@ def main():
     if args.history:
         print("[3] Player history + ML archive")
         ingest_history()
+
+    if DEFAULT_MODEL_PATH.exists() and DEFAULT_ENSEMBLE_PATH.exists():
+        print("[4] Publishing ML ensemble predictions")
+        try:
+            summary = publish_predictions(horizon=5)
+            print(
+                f"  {summary['model_version']}: {summary['rows_written']} rows "
+                f"for GWs {summary['gameweeks']}"
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"  [Warning] ML prediction publish skipped: {exc}")
 
     print(f"Done in {time.time() - t0:.0f} seconds.")
 

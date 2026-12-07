@@ -170,6 +170,8 @@ Table(
     Column("corners_and_indirect_freekicks_order", Integer),
     **table_options,
 )
+PREDICTION_PROB_COLUMNS = ("p_play", "p_haul_5", "p_haul_8", "p_haul_10")
+
 Table(
     "predictions",
     metadata,
@@ -178,12 +180,30 @@ Table(
     Column("element", BigInteger, primary_key=True),
     Column("model_version", String(100), primary_key=True),
     Column("predicted_points", Float, nullable=False),
+    Column("p_play", Float, nullable=True),
+    Column("p_haul_5", Float, nullable=True),
+    Column("p_haul_8", Float, nullable=True),
+    Column("p_haul_10", Float, nullable=True),
     Column("created_at", DateTime, nullable=False),
     ForeignKeyConstraint(
         ["season", "element"], ["player_seasons.season", "player_seasons.element"]
     ),
     **table_options,
 )
+
+
+def ensure_prediction_columns(conn) -> list[str]:
+    """Ensure optional ML probability columns exist on `predictions` table."""
+    insp = inspect(conn)
+    if not insp.has_table("predictions"):
+        return []
+    existing = {col["name"] for col in insp.get_columns("predictions")}
+    added = []
+    for col in PREDICTION_PROB_COLUMNS:
+        if col not in existing:
+            conn.execute(text(f"ALTER TABLE predictions ADD COLUMN {col} FLOAT NULL"))
+            added.append(col)
+    return added
 
 
 @contextmanager

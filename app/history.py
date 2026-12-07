@@ -4,7 +4,7 @@ import re
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 
-from sqlalchemy import func, select, text, tuple_
+from sqlalchemy import func, inspect, select, text, tuple_
 
 from app.db import engine
 from app.ml_data.players import name_key
@@ -337,6 +337,103 @@ def historical_gameweeks(
     return {**response, "found": bool(results), "results": list(results.values())}
 
 
+def _prob_or_none(value):
+    if value is None:
+        return None
+    val = float(value)
+    return round(val, 4) if val == val else None
+
+
+def resolve_current_prediction_scope(
+    conn, season: str = "", gw: int = 0, model_version: str = ""
+) -> tuple[str | None, int | None, str | None]:
+    """Resolve `(season, gw, model_version)` defaulting to current season, next GW, and newest model."""
+    insp = inspect(conn)
+    current = (
+        conn.execute(
+            text(
+                "SELECT season FROM seasons WHERE is_current ORDER BY season DESC LIMIT 1"
+            )
+        ).scalar()
+        if insp.has_table("seasons")
+        else None
+    )
+    season = season or current
+    if not season:
+        return None, None, None
+
+    season_filter = PREDICTIONS.c.season == season
+    target_gw = int(gw) if gw else None
+    if not target_gw:
+        if season == current and insp.has_table("events"):
+            target_gw = conn.execute(
+                text(
+                    """
+                    SELECT id FROM (
+                        SELECT id, 1 AS prio FROM events WHERE is_next = 1
+                        UNION ALL
+                        SELECT id, 2 AS prio FROM events WHERE deadline_time > UTC_TIMESTAMP()
+                        UNION ALL
+                        SELECT id, 3 AS prio FROM events WHERE finished = 0
+                    ) t
+                    ORDER BY prio ASC, id ASC
+                    LIMIT 1
+                    """
+                )
+            ).scalar()
+        else:
+            latest = select(func.max(PREDICTIONS.c.gw)).where(season_filter)
+            if model_version:
+                latest = latest.where(PREDICTIONS.c.model_version == model_version)
+            target_gw = conn.execute(latest).scalar()
+
+    if not target_gw:
+        return season, None, None
+    target_gw = int(target_gw)
+
+    if not model_version and insp.has_table("predictions"):
+        version = PREDICTIONS.c.model_version
+        latest_ver = (
+            select(version)
+            .where(season_filter, PREDICTIONS.c.gw == target_gw)
+            .group_by(version)
+            .order_by(func.max(PREDICTIONS.c.created_at).desc(), version.desc())
+            .limit(1)
+        )
+        model_version = conn.execute(latest_ver).scalar()
+
+    return season, target_gw, model_version or None
+
+
+def get_latest_predictions_map(conn, gw: int = 0) -> tuple[dict[int, dict], dict]:
+    """Return `{element: {ml_ep, p_play, p_haul_5, p_haul_8, p_haul_10}}` and metadata."""
+    season, target_gw, model_version = resolve_current_prediction_scope(conn, gw=gw)
+    meta = {
+        "season": season,
+        "gw": target_gw,
+        "model_version": model_version,
+    }
+    if not (season and target_gw and model_version):
+        return {}, meta
+    stmt = select(PREDICTIONS).where(
+        PREDICTIONS.c.season == season,
+        PREDICTIONS.c.gw == target_gw,
+        PREDICTIONS.c.model_version == model_version,
+    )
+    rows = conn.execute(stmt).mappings()
+    pred_map = {
+        int(row.element): {
+            "ml_ep": round(float(row.predicted_points), 2),
+            "p_play": _prob_or_none(row.get("p_play")),
+            "p_haul_5": _prob_or_none(row.get("p_haul_5")),
+            "p_haul_8": _prob_or_none(row.get("p_haul_8")),
+            "p_haul_10": _prob_or_none(row.get("p_haul_10")),
+        }
+        for row in rows
+    }
+    return pred_map, meta
+
+
 def get_predicted_points(
     player: str = "",
     season: str = "",
@@ -348,7 +445,7 @@ def get_predicted_points(
 
     player: Optional player name, surname or approximate spelling. Omit for a ranked list.
     season: YYYY-YY. Defaults to the current season in MySQL.
-    gw: Gameweek number. Use 0 for the next current-season deadline or latest predicted GW of a past season.
+    gw: Gameweek number. Use 0 for the next current-season Gameweek or latest predicted GW of a past season.
     model_version: Optional model version. Defaults to the most recently generated version for the season and GW.
     limit: Maximum number of players to return (1-50).
     """
@@ -365,53 +462,32 @@ def get_predicted_points(
                 "SELECT season FROM seasons WHERE is_current ORDER BY season DESC LIMIT 1"
             )
         ).scalar()
-        season = season or current
+        resolved_season, resolved_gw, resolved_version = resolve_current_prediction_scope(
+            conn, season=season, gw=gw, model_version=model_version
+        )
         result = {
             "source": "predictions",
-            "season": season,
-            "gameweek": gw or None,
-            "model_version": model_version or None,
+            "season": resolved_season,
+            "gameweek": resolved_gw,
+            "model_version": model_version or resolved_version,
             "found": False,
             "results": [],
         }
-        if not season:
+        if not resolved_season:
             return {**result, "reason": "no_current_season"}
-        season_filter = PREDICTIONS.c.season == season
-        if not gw:
-            if season == current:
-                gw = conn.execute(
-                    text(
-                        "SELECT id FROM events WHERE deadline_time > UTC_TIMESTAMP() "
-                        "ORDER BY deadline_time LIMIT 1"
-                    )
-                ).scalar()
-            else:
-                latest = select(func.max(PREDICTIONS.c.gw)).where(season_filter)
-                if model_version:
-                    latest = latest.where(PREDICTIONS.c.model_version == model_version)
-                gw = conn.execute(latest).scalar()
-            if not gw:
-                reason = (
-                    "no_upcoming_gameweek"
-                    if season == current
-                    else "no_predictions_in_scope"
-                )
-                return {**result, "reason": reason}
-        result["gameweek"] = gw
-        scope = (season_filter, PREDICTIONS.c.gw == gw)
-        if not model_version:
-            version = PREDICTIONS.c.model_version
-            latest = (
-                select(version)
-                .where(*scope)
-                .group_by(version)
-                .order_by(func.max(PREDICTIONS.c.created_at).desc(), version.desc())
-                .limit(1)
+        if not resolved_gw:
+            reason = (
+                "no_upcoming_gameweek"
+                if resolved_season == current
+                else "no_predictions_in_scope"
             )
-            model_version = conn.execute(latest).scalar()
-        if not model_version:
+            return {**result, "reason": reason}
+        if not resolved_version:
             return {**result, "reason": "no_predictions_in_scope"}
-        result["model_version"] = model_version
+        scope = (
+            PREDICTIONS.c.season == resolved_season,
+            PREDICTIONS.c.gw == resolved_gw,
+        )
         stmt = (
             select(
                 PREDICTIONS,
@@ -422,12 +498,12 @@ def get_predicted_points(
             .join(PLAYERS)
             .where(
                 *scope,
-                PREDICTIONS.c.model_version == model_version,
+                PREDICTIONS.c.model_version == resolved_version,
                 PLAYERS.c.is_manager.is_(False),
             )
         )
         if player:
-            players, candidates = _find_players(conn, player, season)
+            players, candidates = _find_players(conn, player, resolved_season)
             if candidates:
                 return {
                     **result,
@@ -448,7 +524,12 @@ def get_predicted_points(
                 "element": row.element,
                 "team": row.team_name,
                 "position": row.position,
-                "predicted_points": row.predicted_points,
+                "predicted_points": round(float(row.predicted_points), 2),
+                "ml_ep": round(float(row.predicted_points), 2),
+                "p_play": _prob_or_none(row.get("p_play")),
+                "p_haul_5": _prob_or_none(row.get("p_haul_5")),
+                "p_haul_8": _prob_or_none(row.get("p_haul_8")),
+                "p_haul_10": _prob_or_none(row.get("p_haul_10")),
                 "created_at": row.created_at.isoformat(timespec="seconds") + "Z",
             }
             for row in conn.execute(stmt).mappings()

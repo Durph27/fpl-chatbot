@@ -23,9 +23,9 @@ Branch: `experiment/ml-optimization` (branched from `feature/prediction-model` a
    - **Team Goals (`team-goals-22a19763dcef762e`):** added `team_newly_promoted` / `opponent_newly_promoted`, expanded L2 grid `(0.005..0.50)`, and tested season recency weights. Selected `poisson_form` with `newly_promoted=True`, `recency_decay=0.75`, `alpha=0.08` — `2024-25` validation Poisson deviance dropped `1.1098 → 1.0742`, clean-sheet Brier dropped `0.1743 → 0.1710`.
    - **Minutes (`minutes-850e0f19b2661aae`):** retrained with enriched features — `2024-25` `p_play` log-loss improved `0.2931 → 0.2892`, `p_60` improved `0.2695 → 0.2673`.
    - **Player Events (`player-events-e86b8e687370cabb`):** replaced fixed 150 rounds with chronological early stopping on `2023-24` GW31–38 (`2025-26` GW25–30 for DefCon) and tree grid. Improved all 5 events on validation; `is_defcon` LightGBM (`0.1294`) beat the shrinkage baseline (`0.1309`).
-3. **Architecture Benchmark & Return/Haul Classifiers (`app/ml/optimize_xpts.py`, `xpts-ens-4f7e640d165bfc57`):**
+3. **Architecture Benchmark & Return/Haul Classifiers (`app/ml/optimize_xpts.py`, `xpts-ens-060831813bd3f46d`):**
    - Compared `M1` (Baseline v1 Decomposed), `M2` (Upgraded Decomposed), `M3` (Direct LightGBM `base_points`, L2 vs Huber), `M4` (Two-Stage Hurdle `p_play * E[base_points | played]`), and `M5` (Simplex blend `w2*M2 + w3*M3 + w4*M4` tuned on `2024-25`).
-   - Trained binary LightGBM classifiers for both `>= 8 pts` (`is_haul_8`) and `>= 10 pts` (`is_haul`), enforcing `0 <= P(>= 10) <= P(>= 8) <= 1`.
+   - Trained binary LightGBM classifiers for `>= 5 pts` (`is_haul_5`), `>= 8 pts` (`is_haul_8`), and `>= 10 pts` (`is_haul`), enforcing `0 <= P(>= 10) <= P(>= 8) <= P(>= 5) <= 1`.
 
 ## 3. Validation Comparison (`2024-25`, 27,283 rows)
 
@@ -53,36 +53,40 @@ Branch: `experiment/ml-optimization` (branched from `feature/prediction-model` a
 
 - **Haul Classifier on `2025-26`:** `log_loss = 0.0726`, `Brier = 0.0163`, `ROC-AUC = 0.8538`, `Top-5 haul hit rate = 16.8%` (9.8× over `1.72%` base rate).
 
-### `>= 8 Points` vs `>= 10 Points` Classifier Comparison
+### `>= 5` vs `>= 8` vs `>= 10` Return Classifier Comparison
 
-| Metric | `2024-25` `>= 8` | `2024-25` `>= 10` | `2025-26` `>= 8` | `2025-26` `>= 10` | `2026-27` `>= 8` | `2026-27` `>= 10` |
+| Metric | `2025-26` `>= 5` | `2025-26` `>= 8` | `2025-26` `>= 10` | `2026-27` `>= 5` | `2026-27` `>= 8` | `2026-27` `>= 10` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Positive Rate | 3.40% | 1.56% | 3.60% | 1.72% | 4.73% | 2.09% |
-| Calibration Mode | Raw (`2020-21`) | Isotonic (`2022-23`) | Raw | Isotonic | Raw | Isotonic |
-| Log-Loss | 0.1140 | 0.0623 | 0.1211 | 0.0726 | 0.1539 | 0.0869 |
-| Brier | 0.0299 | 0.0145 | 0.0321 | 0.0163 | 0.0412 | 0.0198 |
-| ROC-AUC | 0.8710 | 0.8816 | **0.8607** | 0.8538 | **0.8401** | 0.8375 |
-| Top-5 Hit Rate / GW | **33.2%** | 23.2% | **29.5%** | 16.8% | **36.4%** | 12.7% |
-| Captain Top-1 Avg Pts | **6.18** | 5.71 | 5.11 | **5.76** | 5.73 | **7.73** |
+| Positive Rate | 8.49% | 3.60% | 1.72% | 10.34% | 4.73% | 2.09% |
+| Calibration (`train`) | Raw (`2020-21`) | Raw (`2020-21`) | Isotonic (`2022-23`) | Raw | Raw | Isotonic |
+| Log-Loss | 0.2142 | 0.1211 | 0.0726 | 0.2582 | 0.1539 | 0.0869 |
+| Brier | 0.0660 | 0.0321 | 0.0163 | 0.0793 | 0.0412 | 0.0198 |
+| ROC-AUC | **0.8649** | 0.8607 | 0.8538 | 0.8361 | **0.8402** | 0.8375 |
+| Top-5 Hit Rate / GW | **43.7%** | 29.5% | 16.8% | **41.8%** | 36.4% | 12.7% |
+| Captain Top-1 Avg Pts | 5.66 | 5.11 | **5.76** | 6.45 | 5.73 | **7.73** |
 
-- `P(>= 8)` produces smooth, un-binned probabilities (no isotonic staircase plateaus) with stronger ranking discrimination (`ROC-AUC` 0.861 on `2025-26`, 0.840 on `2026-27`) across all 4 positions.
-- `P(>= 10)` targets explosive 2-digit hauls and achieved higher Top-1 captain points on both `2025-26` (`5.76`) and `2026-27` (`7.73`).
+*(Validation `2024-25` ROC-AUC: `0.8660` for `>= 5`, `0.8711` for `>= 8`, `0.8816` for `>= 10`.)*
+
+- `P(>= 5)` captures minimum returns (including 1-assist MID/FWD = 5 pts and CS DEF/GK = 6 pts) with `ROC-AUC = 0.865` and `43.7%` Top-5 hit rate on `2025-26`.
+- `P(>= 8)` balances all 4 positions for standout gameweeks without isotonic plateaus (`ROC-AUC = 0.861` / `0.840`).
+- `P(>= 10)` targets explosive 2-digit hauls and achieved the highest Top-1 captain points on both `2025-26` (`5.76`) and `2026-27` (`7.73`).
 
 ## 5. Live Season Check (`2026-27` GW1–11 & GW12 Forecast)
 
 - **GW1–11 (`n = 7,236`, with snapshot availability adjustment):**
   - **M1 Baseline v1:** MAE `1.2137`, RMSE `2.1263`, Pearson `0.5405`, Spearman `0.6835`, Top-11 `4.64`, Cap `2.91`.
   - **M5 Ensemble (adjusted):** MAE **`1.1758`**, RMSE **`2.1052`**, Pearson **`0.5532`**, Spearman **`0.6975`**, Top-11 **`4.78`**.
-  - **`>= 8` & `>= 10` Classifiers:** `ROC-AUC = 0.8401` (`>= 8`, Top-5 hit 36.4%) and `0.8375` (`>= 10`, Captain Top-1 avg = **`7.73` pts/GW**).
+  - **Return Classifiers:** `ROC-AUC = 0.8361` (`>= 5`, Top-5 hit 41.8%), `0.8402` (`>= 8`, Top-5 hit 36.4%), and `0.8375` (`>= 10`, Captain Top-1 avg = **`7.73` pts/GW**).
 - **GW12 Spot Check:**
-  - Top xPts: `B.Fernandes` (`5.44`, `p8=28.8%`, `p10=11.0%`), `Haaland` (`5.17`, `p8=25.5%`, `p10=16.7%`), `Rogers` (`4.93`, `p8=21.3%`, `p10=16.7%`), `Ødegaard` (`4.90`, `p8=21.0%`, `p10=16.7%`).
-  - Top `P(>= 8)`: `B.Fernandes` (`28.8%`), `Haaland` (`25.5%`), `N.Jackson` (`25.3%`), `Groß` (`22.6%`), `Calvert-Lewin` (`21.5%`).
+  - Top xPts: `B.Fernandes` (`5.44`, `p5=51.1%`, `p8=28.8%`, `p10=11.0%`), `Haaland` (`5.17`, `p5=54.1%`, `p8=25.5%`, `p10=16.7%`), `Rogers` (`4.93`, `p5=48.7%`, `p8=21.3%`, `p10=16.7%`).
+  - Top `P(>= 5)`: `Haaland` (`54.1%`), `B.Fernandes` (`51.1%`), `Mitchell` (`49.5%`), `Rogers` (`48.7%`), `Isak` (`48.3%`).
+  - Top `P(>= 8)`: `B.Fernandes` (`28.8%`), `Haaland` (`25.5%`), `N.Jackson` (`25.3%`), `Groß` (`22.6%`).
   - Top `P(>= 10)`: `Palmer` (`19.3%`), followed by `Haaland`/`Isak`/`Rogers`/`Ødegaard`/`Tavernier`/`N.Jackson` (`16.7%`).
-  - `De Cuyper` (`DEF`, £5.6m): `M5 = 3.97`, `P(>= 8) = 18.8%`, `P(>= 10) = 11.0%`, confirming price features do not suppress high-performing value defenders.
+  - `De Cuyper` (`DEF`, £5.6m): `M5 = 3.97`, `P(>= 5) = 39.3%`, `P(>= 8) = 18.8%`, `P(>= 10) = 11.0%`, confirming price features do not suppress high-performing value defenders.
 
 ## 6. Recommended Best Setup
 
-Use **`M5_ensemble` (`0.65 × M2_decomposed + 0.35 × M3_direct`)** for expected points (`xpts_adjusted`) paired with **`P(>= 8)`** (`p_haul_8_adjusted`) for smooth all-position return upside and **`P(>= 10)`** (`p_haul_10_adjusted`) for captaincy/Triple Captain decisions:
+Use **`M5_ensemble` (`0.65 × M2_decomposed + 0.35 × M3_direct`)** for expected points (`xpts_adjusted`) paired with the three ordered return probabilities (`p_haul_5_adjusted` for floor/return safety, `p_haul_8_adjusted` for balanced upside, and `p_haul_10_adjusted` for captaincy/Triple Captain):
 - Achieves the best overall **RMSE**, **Pearson r**, **Spearman ρ**, and **Top-11 selection (+0.22 pts/player/GW ≈ +92 pts/season)** on `2025-26` holdout while retaining component interpretability from `M2`.
 - Eliminates the superstar (`>= £9.5m`) underprediction (`-0.633 → +0.225` bias) and improves `GW1–5` cold-start RMSE (`2.1035 → 2.0415`).
 - Leaves `M4_hurdle` as an optional follow-up if minimizing raw MAE (`0.9859`) is prioritized over RMSE/ranking.
